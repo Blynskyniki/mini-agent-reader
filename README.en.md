@@ -21,7 +21,7 @@ Agent  ←  JSON over MCP  →  MAR · DOM and QuickJS  ←  WebSocket  →  Liv
 ```
 
 Site JavaScript runs in MAR. The viewer's browser lays out a restricted copy
-of the DOM with styles and same-origin assets. Site scripts cannot run in the
+of the DOM with styles and permitted HTTPS assets. Site scripts cannot run in the
 viewer. The model receives text tool results. The visual tree and frames stay
 out of the conversation.
 
