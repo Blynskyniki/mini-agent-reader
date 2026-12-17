@@ -1,8 +1,11 @@
 //! `mar` — read a page the way an agent wants it.
 
+mod cloud;
 mod mcp;
 mod pipeline;
 mod server;
+mod session;
+mod stream;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use mar_dom::LocalName;
@@ -96,6 +99,27 @@ impl From<TrustArg> for mar_net::TrustMode {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Isolated interactive sessions, HTTP commands and a WebSocket live viewer.
+    Cloud {
+        #[arg(long, default_value = "127.0.0.1:3040")]
+        bind: String,
+        #[arg(long, env = "MAR_TOKEN", hide_env_values = true)]
+        token: String,
+        #[arg(long, default_value_t = 8)]
+        workers: usize,
+        #[arg(long, default_value_t = 300)]
+        idle_secs: u64,
+        #[arg(long, default_value_t = 30)]
+        command_secs: u64,
+        #[command(flatten)]
+        render: RenderArgs,
+    },
+    /// Stream provisional Markdown and a final replacement as JSON lines.
+    Stream {
+        url: String,
+        #[command(flatten)]
+        render: RenderArgs,
+    },
     /// Fetch a page, run its scripts, and print the article as Markdown.
     Read {
         url: String,
@@ -194,6 +218,9 @@ enum Command {
     /// can read pages with it. The render flags here set the defaults; a tool
     /// call may override them per page.
     Mcp {
+        /// Attach only the browser tool to this existing cloud session.
+        #[arg(long, env = "MAR_SESSION_URL")]
+        session_url: Option<String>,
         #[command(flatten)]
         render: RenderArgs,
     },
@@ -476,7 +503,35 @@ fn run(command: Command, policy: Policy, egress: Egress) -> anyhow::Result<()> {
             Ok(())
         }
 
-        Command::Mcp { render } => mcp::serve(egress.client_config(policy), render.to_options()),
+        Command::Cloud {
+            bind,
+            token,
+            workers,
+            idle_secs,
+            command_secs,
+            render,
+        } => cloud::serve(
+            bind,
+            token,
+            workers,
+            idle_secs,
+            command_secs,
+            egress.client_config(policy),
+            render.to_options(),
+        ),
+        Command::Stream { url, render } => stream::print(
+            &mar_net::HttpClient::new(egress.client_config(policy)),
+            url,
+            &render.to_options(),
+        ),
+        Command::Mcp {
+            render,
+            session_url,
+        } => mcp::serve(
+            egress.client_config(policy),
+            render.to_options(),
+            session_url,
+        ),
 
         Command::Serve {
             bind,
