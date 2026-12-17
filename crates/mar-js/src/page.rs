@@ -89,6 +89,10 @@ impl<N: NetworkProvider + 'static> Drop for Page<N> {
     fn drop(&mut self) {
         // The handles hold JS objects; they have to go while the runtime
         // that owns those objects is still here to free them.
+        // An evaluation after finish() can queue more persistent callbacks.
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.timers.clear();
+        }
         self.doc.clear_handles();
     }
 }
