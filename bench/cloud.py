@@ -1,108 +1,244 @@
 """Cloud API integration test. --demo keeps the local viewer open for inspection."""
-from session import Site,ThreadingHTTPServer
-import argparse, concurrent.futures, json, os, secrets, socket, subprocess, threading, time
-from urllib.request import Request, urlopen
+
+import argparse
+import concurrent.futures
+import json
+import os
+import secrets
+import socket
+import subprocess
+import threading
+import time
 from urllib.error import HTTPError
-from pathlib import Path
+from urllib.request import Request, urlopen
+
+from session import Site, ThreadingHTTPServer
+
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--demo',action='store_true')
-    parser.add_argument('--binary',default='target/debug/mar')
-    parser.add_argument('--count',type=int,default=3)
-    args=parser.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--binary", default="target/debug/mar")
+    parser.add_argument("--count", type=int, default=3)
+    args = parser.parse_args()
     with socket.socket() as sock:
-        sock.bind(('127.0.0.1',0))
-        bind='127.0.0.1:'+str(sock.getsockname()[1])
-    root='http://'+bind
-    token=secrets.token_hex(24)
-    def api(path,cmd=None,method=None,auth=token):
-        data=json.dumps(cmd).encode() if cmd is not None else None
-        req=Request(root+path,data,headers={'Authorization':'Bearer '+auth},method=method)
-        with urlopen(req,timeout=12) as res:
-            return res.read() if res.headers.get_content_type()=='image/png' else json.load(res)
-    def expect(code,*a,**kw):
-        try:api(*a,**kw)
+        sock.bind(("127.0.0.1", 0))
+        bind = "127.0.0.1:" + str(sock.getsockname()[1])
+    root = "http://" + bind
+    token = secrets.token_hex(24)
+
+    def api(path, cmd=None, method=None, auth=token):
+        data = json.dumps(cmd).encode() if cmd is not None else None
+        req = Request(
+            root + path,
+            data,
+            headers={"Authorization": "Bearer " + auth},
+            method=method,
+        )
+        with urlopen(req, timeout=12) as res:
+            return (
+                res.read()
+                if res.headers.get_content_type() == "image/png"
+                else json.load(res)
+            )
+
+    def expect(code, *a, **kw):
+        try:
+            api(*a, **kw)
         except HTTPError as e:
-            assert e.code==code,e
+            assert e.code == code, e
             return
-        raise AssertionError('unexpected success')
-    with ThreadingHTTPServer(('127.0.0.1',0),Site) as site:
-        threading.Thread(target=site.serve_forever,daemon=True).start()
-        url=f'http://127.0.0.1:{site.server_port}/'
-        launch=[args.binary,'--allow-private','cloud','--bind',bind,'--workers',str(args.count),'--command-secs','4']
-        with subprocess.Popen(launch,env=dict(os.environ,MAR_TOKEN=token)) as server:
+        raise AssertionError("unexpected success")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{site.server_port}/"
+        launch = [
+            args.binary,
+            "--allow-private",
+            "cloud",
+            "--bind",
+            bind,
+            "--workers",
+            str(args.count),
+            "--command-secs",
+            "4",
+        ]
+        with subprocess.Popen(launch, env=dict(os.environ, MAR_TOKEN=token)) as server:
             try:
                 for _ in range(80):
-                    try:api('/metrics');break
-                    except OSError:time.sleep(.05)
-                expect(401,'/metrics',auth='invalid')
-                leases=[api('/sessions',{}) for _ in range(args.count)]
-                expect(503,'/sessions',{})
-                paths=['/sessions/'+lease['session'] for lease in leases]
-                start=time.monotonic()
+                    try:
+                        api("/metrics")
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                expect(401, "/metrics", auth="invalid")
+                leases = [api("/sessions", {}) for _ in range(args.count)]
+                expect(503, "/sessions", {})
+                paths = ["/sessions/" + lease["session"] for lease in leases]
+                start = time.monotonic()
                 with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
-                    snaps=list(pool.map(lambda p:api(p,dict(op='open',url=url)),paths))
-                print('open',args.count,'ms',round(1000*(time.monotonic()-start)),flush=True)
-                if os.name=='posix':
-                    stats=subprocess.check_output(['ps','-Ao','ppid,rss'],text=True)
-                    rss=[int(line.split()[1]) for line in stats.splitlines() if line.split()[0]==str(server.pid)]
-                    if rss:print('workers',len(rss),'mean RSS KiB',round(sum(rss)/len(rss)),'max',max(rss))
-                snap=snaps[0]
-                ref=next(r['ref'] for r in snap['elements'] if r['role']=='button')
-                frame=api(paths[0],dict(op='frame'))
-                assert 'private-value' not in str(frame)
-                assert any(n['text']=='Save' and n['w']>0 for n in frame['nodes']),frame
-                png=api(paths[0],dict(op='screenshot'))
-                assert png[:4]==b'\x89PNG'
-                print('frame',len(frame['nodes']),'PNG',len(png),flush=True)
+                    snaps = list(
+                        pool.map(lambda p: api(p, {"op": "open", "url": url}), paths)
+                    )
+                print(
+                    "open",
+                    args.count,
+                    "ms",
+                    round(1000 * (time.monotonic() - start)),
+                    flush=True,
+                )
+                if os.name == "posix":
+                    stats = subprocess.check_output(
+                        ["ps", "-Ao", "ppid,rss"], text=True
+                    )
+                    rss = [
+                        int(line.split()[1])
+                        for line in stats.splitlines()
+                        if line.split()[0] == str(server.pid)
+                    ]
+                    if rss:
+                        print(
+                            "workers",
+                            len(rss),
+                            "mean RSS KiB",
+                            round(sum(rss) / len(rss)),
+                            "max",
+                            max(rss),
+                        )
+                snap = snaps[0]
+                ref = next(r["ref"] for r in snap["elements"] if r["role"] == "button")
+                frame = api(paths[0], {"op": "frame"})
+                assert "private-value" not in str(frame)
+                assert any(
+                    n["text"] == "Save" and n["w"] > 0 for n in frame["nodes"]
+                ), frame
+                png = api(paths[0], {"op": "screenshot"})
+                assert png[:4] == b"\x89PNG"
+                print("frame", len(frame["nodes"]), "PNG", len(png), flush=True)
                 if args.demo:
-                    print(root+leases[0]['control'],flush=True)
-                    print(root+leases[0]['view'],flush=True)
-                    print('ready',flush=True)
-                    for line in iter(input,'quit'):
-                        try:print(api(paths[0],json.loads(line)),flush=True)
-                        except HTTPError as e: print(e.code,e.read(),flush=True)
+                    print(root + leases[0]["control"], flush=True)
+                    print(root + leases[0]["view"], flush=True)
+                    print("ready", flush=True)
+                    for line in iter(input, "quit"):
+                        try:
+                            print(api(paths[0], json.loads(line)), flush=True)
+                        except HTTPError as e:
+                            print(e.code, e.read(), flush=True)
                     return
-                act=dict(op='act',actions=[dict(type='click',ref=ref)])
-                changed=api(paths[0],act)
-                assert changed['changed'][0]['name']=='Saved'
-                durations=[]
+                act = {"op": "act", "actions": [{"type": "click", "ref": ref}]}
+                changed = api(paths[0], act)
+                assert changed["changed"][0]["name"] == "Saved"
+                durations = []
                 for i in range(100):
-                    now=time.monotonic()
-                    result=api(paths[0],dict(op='act',actions=[dict(type='fill',ref=next(r['ref'] for r in snap['elements'] if r['role']=='textbox'),text=str(i))]))
-                    durations.append(1000*(time.monotonic()-now))
-                    assert result['changed'][0]['value']==str(i)
-                print('100 fills p50/p95 ms',round(sorted(durations)[49],2),round(sorted(durations)[94],2),
-                  'snapshot and delta bytes',*[len(json.dumps(v,ensure_ascii=False,separators=(',',':')).encode()) for v in (snap,changed)])
-                if args.count>1:assert not api(paths[1],dict(op='find',query='Saved'))['elements']
-                expect(401,paths[0],dict(op='frame'),auth=leases[0]['agent_key'])
-                if args.count>1:expect(401,paths[1],dict(op='snapshot'),auth=leases[0]['agent_key'])
+                    now = time.monotonic()
+                    result = api(
+                        paths[0],
+                        {
+                            "op": "act",
+                            "actions": [
+                                {
+                                    "type": "fill",
+                                    "ref": next(
+                                        r["ref"]
+                                        for r in snap["elements"]
+                                        if r["role"] == "textbox"
+                                    ),
+                                    "text": str(i),
+                                }
+                            ],
+                        },
+                    )
+                    durations.append(1000 * (time.monotonic() - now))
+                    assert result["changed"][0]["value"] == str(i)
+                print(
+                    "100 fills p50/p95 ms",
+                    round(sorted(durations)[49], 2),
+                    round(sorted(durations)[94], 2),
+                    "snapshot and delta bytes",
+                    *[
+                        len(
+                            json.dumps(
+                                v, ensure_ascii=False, separators=(",", ":")
+                            ).encode()
+                        )
+                        for v in (snap, changed)
+                    ],
+                )
+                if args.count > 1:
+                    assert not api(paths[1], {"op": "find", "query": "Saved"})[
+                        "elements"
+                    ]
+                expect(401, paths[0], {"op": "frame"}, auth=leases[0]["agent_key"])
+                if args.count > 1:
+                    expect(
+                        401, paths[1], {"op": "snapshot"}, auth=leases[0]["agent_key"]
+                    )
                 from agent import rpc
-                env=dict(os.environ,MAR_SESSION_KEY=leases[0]['agent_key'],MAR_SESSION_URL=root+paths[0])
-                with subprocess.Popen([args.binary,'mcp'],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as mcp:
-                    assert [t['name'] for t in rpc(mcp,'tools/list',{})['tools']]==['browser']
-                    found=rpc(mcp,'tools/call',dict(name='browser',arguments=dict(op='find',query='Saved')))
-                    assert 'Saved' in str(found)
-                geometry=api(paths[0],dict(op='open',url=url+'geometry'))
-                assert '1/true/true' in str(geometry),geometry
-                boxes={n['text']:n for n in api(paths[0],dict(op='frame'))['nodes']}
-                assert boxes['R']['x']-boxes['L']['x']==92,boxes
-                assert boxes['B']['x']-boxes['A']['x']==90,boxes
-                api(paths[0],dict(op='suspend'))
-                restored=api(paths[0],dict(op='restore'))
-                assert '2/true/true' in str(restored),restored
-                api(paths[0],dict(op='pause'))
-                expect(409,paths[0],act)
-                api(paths[0],dict(op='resume'))
-                expect(409,paths[0],dict(op='open',url=url+'stall'))
-                if args.count>1:assert api(paths[1],dict(op='snapshot'))['title']=='Shop'
+
+                env = dict(
+                    os.environ,
+                    MAR_SESSION_KEY=leases[0]["agent_key"],
+                    MAR_SESSION_URL=root + paths[0],
+                )
+                with subprocess.Popen(
+                    [args.binary, "mcp"],
+                    env=env,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                ) as mcp:
+                    assert [t["name"] for t in rpc(mcp, "tools/list", {})["tools"]] == [
+                        "browser"
+                    ]
+                    found = rpc(
+                        mcp,
+                        "tools/call",
+                        {
+                            "name": "browser",
+                            "arguments": {"op": "find", "query": "Saved"},
+                        },
+                    )
+                    assert "Saved" in str(found)
+                geometry = api(paths[0], {"op": "open", "url": url + "geometry"})
+                assert "1/true/true" in str(geometry), geometry
+                boxes = {n["text"]: n for n in api(paths[0], {"op": "frame"})["nodes"]}
+                assert boxes["R"]["x"] - boxes["L"]["x"] == 92, boxes
+                assert boxes["B"]["x"] - boxes["A"]["x"] == 90, boxes
+                api(paths[0], {"op": "suspend"})
+                restored = api(paths[0], {"op": "restore"})
+                assert "2/true/true" in str(restored), restored
+                api(paths[0], {"op": "pause"})
+                expect(409, paths[0], act)
+                api(paths[0], {"op": "resume"})
+                site.submitted = 0
+                form = api(paths[0], {"op": "open", "url": url + "form"})
+                submit = next(
+                    r["ref"] for r in form["elements"] if r["role"] == "button"
+                )
+                expect(
+                    409,
+                    paths[0],
+                    {"op": "act", "actions": [{"type": "click", "ref": submit}]},
+                )
+                assert site.submitted == 1
+                assert api(paths[0], {"op": "tabs"})["tabs"] == []
+                assert api("/metrics")["restarts"] == 1
+                api(paths[0], {"op": "open", "url": url})
+                expect(422, paths[0], act)
+                if args.count > 1:
+                    assert api(paths[1], {"op": "snapshot"})["title"] == "Shop"
                 for p in paths:
-                    try:api(p,method='DELETE')
-                    except HTTPError as e:assert e.code==404
-                assert api('/metrics')['active']==0
+                    try:
+                        api(p, method="DELETE")
+                    except HTTPError as e:
+                        assert e.code == 404
+                assert api("/metrics")["active"] == 0
+                assert site.submitted == 1
             finally:
                 server.terminate()
                 site.shutdown()
 
-if __name__=='__main__':main()
+
+if __name__ == "__main__":
+    main()

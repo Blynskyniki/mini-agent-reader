@@ -308,3 +308,30 @@ impl StreamParser {
         self.0.finish().document
     }
 }
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    #[test]
+    fn blocking_script_precedes_later_tokens_even_in_one_chunk() {
+        let parser = StreamParser::default();
+        parser.push("<body><script>1</script><p id='after'>late</p>");
+        let script = parser.advance().unwrap();
+        {
+            let doc = parser.arena();
+            assert_eq!(doc.text_content(script), "1");
+            assert!(
+                crate::query_selector(&doc, doc.root(), "#after")
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(parser.advance().is_none());
+        let doc = parser.finish();
+        assert!(
+            crate::query_selector(&doc, doc.root(), "#after")
+                .unwrap()
+                .is_some()
+        );
+    }
+}

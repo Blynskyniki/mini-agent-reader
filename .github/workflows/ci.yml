@@ -74,6 +74,8 @@ jobs:
       - run: cargo build --release
       - run: npm --prefix npm test
       - run: python3 bench/test_corpus.py
+      - run: python3 bench/session.py --binary target/release/mar
+      - run: python3 bench/cloud.py --binary target/release/mar
       - run: python3 bench/agent.py --count 100
       - run: npm install --no-save puppeteer-core
 

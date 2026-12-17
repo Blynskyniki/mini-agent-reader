@@ -1375,3 +1375,59 @@ fn svg_stroke_measurement_does_not_interrupt_mounting() {
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(out.html.contains("14|12|5|undefined"), "{}", out.html);
 }
+
+#[test]
+fn interactive_geometry_is_invalidated_by_dom_mutations() {
+    let mut page = Page::new(
+        r#"<style>.wide { width: 76px } .slim { width: 21px }</style>
+           <body><button class="slim">OK</button><output></output></body>"#,
+        "https://example.com/",
+        Limits::default(),
+        NoNetwork,
+    )
+    .unwrap();
+    page.enable_layout().unwrap();
+    page.document_ready();
+    page.begin_turn();
+    let result=page.eval_json(r#"(() => {
+        const b=document.querySelector('button');
+        const w=b.offsetWidth;
+        new ResizeObserver(([e])=>document.querySelector('output').textContent=e.contentRect.width).observe(b);
+        b.className='wide';
+        return [w,b.getBoundingClientRect().width];
+    })()"#).unwrap();
+    assert_eq!(result, "[21,76]");
+    assert!(!page.settle_turn());
+    assert_eq!(
+        page.eval_json("document.querySelector('output').textContent")
+            .unwrap(),
+        r#""76""#
+    );
+}
+
+#[test]
+fn renewing_the_turn_restores_the_timer_budget_without_time_travel() {
+    let mut page = Page::new(
+        "<body></body>",
+        "https://example.com/",
+        Limits {
+            virtual_horizon_ms: 100,
+            ..Default::default()
+        },
+        NoNetwork,
+    )
+    .unwrap();
+    for i in 1..=4 {
+        page.begin_turn();
+        page.eval_script(
+            "setTimeout(()=>document.body.textContent+='x',80)",
+            "action",
+        );
+        assert!(!page.settle_turn());
+        assert_eq!(page.state().borrow().timers.now_ms(), 80 * i);
+    }
+    assert_eq!(
+        page.eval_json("document.body.textContent").unwrap(),
+        r#""xxxx""#
+    );
+}
