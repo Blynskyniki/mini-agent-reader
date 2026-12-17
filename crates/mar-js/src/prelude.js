@@ -1511,6 +1511,59 @@
   const isSvg = (v) => !!v && v.nodeType === 1 && SVG_TAGS.includes(String(v.tagName).toLowerCase());
   const SVGElement = domInterface('SVGElement', isSvg, Element.prototype);
   const SVGGraphicsElement = domInterface('SVGGraphicsElement', isSvg, SVGElement.prototype);
+  // Animation libraries measure strokes before they mount the rest of the
+  // page. As with bounding boxes, use an estimate in the absence of layout.
+  const geometryTags = new Set(['path', 'polygon', 'polyline', 'rect', 'circle', 'ellipse', 'line']);
+  const SVGGeometryElement = domInterface('SVGGeometryElement',
+    v => isSvg(v) && geometryTags.has(v.localName), SVGGraphicsElement.prototype);
+  const pathArity = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7 };
+  function pathLengthEstimate(data) {
+    const tokens = data.match(/[a-z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?/gi) || [];
+    let x = 0, y = 0, startX = 0, startY = 0, total = 0, command = '';
+    function lineTo(nx, ny) {
+      total += Math.hypot(nx - x, ny - y);
+      x = nx; y = ny;
+    }
+    for (let i = 0; i < tokens.length;) {
+      if (/^[a-z]$/i.test(tokens[i])) command = tokens[i++];
+      const op = command.toUpperCase();
+      if (op === 'Z') {
+        lineTo(startX, startY);
+        command = '';
+        continue;
+      }
+      const n = pathArity[op];
+      if (!n || i + n > tokens.length) break;
+      const args = tokens.slice(i, i + n).map(Number);
+      if (!args.every(Number.isFinite)) break;
+      i += n;
+      const relative = command !== op;
+      const nx = op === 'V' ? x : (relative ? x : 0) + args[op === 'H' ? 0 : n - 2];
+      const ny = op === 'H' ? y : (relative ? y : 0) + args[n - 1];
+      if (op === 'M') {
+        startX = x = nx;
+        startY = y = ny;
+        command = relative ? 'l' : 'L';
+      } else {
+        // Curves and arcs contribute their chord.
+        lineTo(nx, ny);
+      }
+    }
+    return total;
+  }
+  method(SVGGeometryElement.prototype, 'getTotalLength', function () {
+    const number = name => parseFloat(this.getAttribute(name)) || 0;
+    switch (this.localName) {
+      case 'circle': return 2 * Math.PI * number('r');
+      case 'ellipse': return Math.SQRT2 * Math.PI * Math.hypot(number('rx'), number('ry'));
+      case 'rect': return 2 * (number('width') + number('height'));
+      case 'line': return Math.hypot(number('x2') - number('x1'), number('y2') - number('y1'));
+      case 'polygon':
+      case 'polyline': return pathLengthEstimate('M' + (this.getAttribute('points') || '') +
+        (this.localName === 'polygon' ? 'Z' : ''));
+      default: return pathLengthEstimate(this.getAttribute('d') || '');
+    }
+  });
   const SVGSVGElement = domInterface('SVGSVGElement', (v) => isSvg(v) && v.tagName === 'SVG', SVGGraphicsElement.prototype);
   define(SVGElement.prototype, 'className', {
     get() { const v = this.getAttribute('class') ?? ''; return { baseVal: v, animVal: v }; },
@@ -1582,6 +1635,7 @@
   }
   domInterface('HTMLUnknownElement', () => false, HTMLElement.prototype);
   for (const tag of SVG_TAGS) tagPrototypes[tag] = tag === 'svg' ? SVGSVGElement.prototype : SVGGraphicsElement.prototype;
+  for (const tag of geometryTags) tagPrototypes[tag] = SVGGeometryElement.prototype;
   // Hand the bridge the map, and give the document — wrapped before any of
   // this existed — the prototype it would have been created with.
   native.register_prototypes({

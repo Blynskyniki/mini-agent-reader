@@ -1360,3 +1360,18 @@ fn link_feature_detection_and_indexed_tokens_work_during_hydration() {
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(out.html.contains("example.com|true|true|false|stylesheet|preload|stylesheet preload|theme-one|label|false"), "{}", out.html);
 }
+
+#[test]
+fn svg_stroke_measurement_does_not_interrupt_mounting() {
+    let out = render(
+        r#"<body><svg><path d="M1 1l3 4H1z m3 4v2"/>
+          <polygon points="0,0 3,0 3,4"/><line x2="3" y2="4"/><g/></svg>
+        <script>
+          document.body.textContent = ['path', 'polygon', 'line']
+            .map(tag => document.querySelector(tag).getTotalLength()).join('|') +
+            '|' + typeof document.querySelector('g').getTotalLength;
+        </script></body>"#,
+    );
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert!(out.html.contains("14|12|5|undefined"), "{}", out.html);
+}
