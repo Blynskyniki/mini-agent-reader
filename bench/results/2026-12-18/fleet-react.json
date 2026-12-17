@@ -1,0 +1,45 @@
+[
+  {
+    "mode": "react",
+    "opened": 100,
+    "startup_s": 0.37,
+    "open_ms": {
+      "p50": 19.457,
+      "p95": 21.862,
+      "p99": 52.301
+    },
+    "processes": 100,
+    "rss_sum_kib": 1527936,
+    "rss_median_kib": 15272.0
+  },
+  {
+    "seconds": 0.17,
+    "calls": 500,
+    "action_ms": {
+      "p50": 2.333,
+      "p95": 3.086,
+      "p99": 3.535
+    },
+    "viewers": 0,
+    "first_bytes": 0,
+    "patch_bytes": 0,
+    "metrics": {
+      "active": 100,
+      "capacity": 100,
+      "commands": 600,
+      "expired": 0,
+      "public_cache": {
+        "bytes": 0,
+        "entries": 0,
+        "hits": 0,
+        "misses": 0
+      },
+      "restarts": 0,
+      "viewers": 0,
+      "warm": 0
+    },
+    "processes": 100,
+    "rss_sum_kib": 1630864,
+    "rss_median_kib": 16360.0
+  }
+]

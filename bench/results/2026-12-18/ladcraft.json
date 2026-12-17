@@ -1,0 +1,33 @@
+{
+  "calls": [
+    {
+      "op": "open",
+      "actions": [],
+      "bytes": 474
+    },
+    {
+      "op": "act",
+      "actions": [
+        "fill",
+        "click"
+      ],
+      "bytes": 341
+    },
+    {
+      "op": "extract",
+      "actions": [],
+      "bytes": 38
+    }
+  ],
+  "models": [
+    "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek/deepseek-v4.1-flash-1017"
+  ],
+  "input": 4302,
+  "output": 274,
+  "answer": "Draft saved. The resulting ticket identifier is **AB17** (status message: \"Ticket AB17\", with code DUNE-42).",
+  "verified": true,
+  "success": true
+}

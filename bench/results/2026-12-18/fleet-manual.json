@@ -1,0 +1,45 @@
+[
+  {
+    "mode": "manual",
+    "opened": 100,
+    "startup_s": 0.2,
+    "open_ms": {
+      "p50": 7.699,
+      "p95": 10.016,
+      "p99": 11.547
+    },
+    "processes": 100,
+    "rss_sum_kib": 1190048,
+    "rss_median_kib": 11848.0
+  },
+  {
+    "seconds": 0.09,
+    "calls": 500,
+    "action_ms": {
+      "p50": 1.08,
+      "p95": 1.727,
+      "p99": 1.926
+    },
+    "viewers": 0,
+    "first_bytes": 0,
+    "patch_bytes": 0,
+    "metrics": {
+      "active": 100,
+      "capacity": 100,
+      "commands": 600,
+      "expired": 0,
+      "public_cache": {
+        "bytes": 0,
+        "entries": 0,
+        "hits": 0,
+        "misses": 0
+      },
+      "restarts": 0,
+      "viewers": 0,
+      "warm": 0
+    },
+    "processes": 100,
+    "rss_sum_kib": 1209328,
+    "rss_median_kib": 12032.0
+  }
+]

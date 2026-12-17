@@ -1,0 +1,554 @@
+[
+  [
+    {
+      "mode": "shop",
+      "opened": 100,
+      "startup_s": 0.19,
+      "open_ms": {
+        "p50": 5.485,
+        "p95": 6.22,
+        "p99": 8.11
+      },
+      "processes": 100,
+      "rss_sum_kib": 1134048,
+      "rss_median_kib": 11312.0
+    },
+    {
+      "handshake_ms": {
+        "p50": 22.009,
+        "p95": 24.627,
+        "p99": 26.233
+      },
+      "retries": 1,
+      "max_ms": 5004.483,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 100,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      }
+    },
+    {
+      "seconds": 0.16,
+      "calls": 500,
+      "action_ms": {
+        "p50": 1.327,
+        "p95": 2.291,
+        "p99": 3.124
+      },
+      "viewers": 100,
+      "first_bytes": 76200,
+      "patch_bytes": 233800,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 600,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      },
+      "processes": 100,
+      "rss_sum_kib": 1210816,
+      "rss_median_kib": 12128.0
+    }
+  ],
+  [
+    {
+      "mode": "shop",
+      "opened": 100,
+      "startup_s": 0.17,
+      "open_ms": {
+        "p50": 5.629,
+        "p95": 6.519,
+        "p99": 7.211
+      },
+      "processes": 100,
+      "rss_sum_kib": 1137296,
+      "rss_median_kib": 11344.0
+    },
+    {
+      "handshake_ms": {
+        "p50": 21.465,
+        "p95": 24.064,
+        "p99": 24.573
+      },
+      "retries": 1,
+      "max_ms": 5003.58,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 100,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      }
+    },
+    {
+      "seconds": 0.16,
+      "calls": 500,
+      "action_ms": {
+        "p50": 1.346,
+        "p95": 2.186,
+        "p99": 2.921
+      },
+      "viewers": 100,
+      "first_bytes": 76200,
+      "patch_bytes": 233800,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 600,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      },
+      "processes": 100,
+      "rss_sum_kib": 1215376,
+      "rss_median_kib": 12136.0
+    }
+  ],
+  [
+    {
+      "mode": "shop",
+      "opened": 100,
+      "startup_s": 0.19,
+      "open_ms": {
+        "p50": 6.282,
+        "p95": 8.693,
+        "p99": 9.606
+      },
+      "processes": 100,
+      "rss_sum_kib": 1189712,
+      "rss_median_kib": 11824.0
+    },
+    {
+      "handshake_ms": {
+        "p50": 25.232,
+        "p95": 29.998,
+        "p99": 30.835
+      },
+      "retries": 0,
+      "max_ms": 32.39,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 100,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      }
+    },
+    {
+      "seconds": 0.15,
+      "calls": 500,
+      "action_ms": {
+        "p50": 1.32,
+        "p95": 2.052,
+        "p99": 2.577
+      },
+      "viewers": 100,
+      "first_bytes": 76200,
+      "patch_bytes": 233800,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 600,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      },
+      "processes": 100,
+      "rss_sum_kib": 1255024,
+      "rss_median_kib": 12600.0
+    }
+  ],
+  [
+    {
+      "mode": "shop",
+      "opened": 100,
+      "startup_s": 0.18,
+      "open_ms": {
+        "p50": 5.937,
+        "p95": 6.975,
+        "p99": 7.428
+      },
+      "processes": 100,
+      "rss_sum_kib": 1150752,
+      "rss_median_kib": 11456.0
+    },
+    {
+      "handshake_ms": {
+        "p50": 21.801,
+        "p95": 24.408,
+        "p99": 25.545
+      },
+      "retries": 1,
+      "max_ms": 5004.405,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 100,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      }
+    },
+    {
+      "seconds": 0.16,
+      "calls": 500,
+      "action_ms": {
+        "p50": 1.338,
+        "p95": 2.166,
+        "p99": 2.655
+      },
+      "viewers": 100,
+      "first_bytes": 76200,
+      "patch_bytes": 233800,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 600,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      },
+      "processes": 100,
+      "rss_sum_kib": 1221888,
+      "rss_median_kib": 12200.0
+    }
+  ],
+  [
+    {
+      "mode": "shop",
+      "opened": 100,
+      "startup_s": 0.19,
+      "open_ms": {
+        "p50": 6.278,
+        "p95": 8.302,
+        "p99": 8.987
+      },
+      "processes": 100,
+      "rss_sum_kib": 1173360,
+      "rss_median_kib": 11776.0
+    },
+    {
+      "handshake_ms": {
+        "p50": 26.711,
+        "p95": 30.333,
+        "p99": 30.712
+      },
+      "retries": 0,
+      "max_ms": 31.016,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 100,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      }
+    },
+    {
+      "seconds": 0.16,
+      "calls": 500,
+      "action_ms": {
+        "p50": 1.345,
+        "p95": 2.332,
+        "p99": 3.02
+      },
+      "viewers": 100,
+      "first_bytes": 76200,
+      "patch_bytes": 233800,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 600,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      },
+      "processes": 100,
+      "rss_sum_kib": 1249424,
+      "rss_median_kib": 12504.0
+    }
+  ],
+  [
+    {
+      "mode": "shop",
+      "opened": 100,
+      "startup_s": 0.18,
+      "open_ms": {
+        "p50": 5.906,
+        "p95": 7.154,
+        "p99": 7.892
+      },
+      "processes": 100,
+      "rss_sum_kib": 1156272,
+      "rss_median_kib": 11520.0
+    },
+    {
+      "handshake_ms": {
+        "p50": 16.814,
+        "p95": 18.774,
+        "p99": 5006.538
+      },
+      "retries": 2,
+      "max_ms": 5006.806,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 100,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      }
+    },
+    {
+      "seconds": 0.16,
+      "calls": 500,
+      "action_ms": {
+        "p50": 1.326,
+        "p95": 2.096,
+        "p99": 2.656
+      },
+      "viewers": 100,
+      "first_bytes": 76200,
+      "patch_bytes": 233800,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 600,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      },
+      "processes": 100,
+      "rss_sum_kib": 1223200,
+      "rss_median_kib": 12224.0
+    }
+  ],
+  [
+    {
+      "mode": "shop",
+      "opened": 100,
+      "startup_s": 0.17,
+      "open_ms": {
+        "p50": 5.71,
+        "p95": 6.642,
+        "p99": 7.846
+      },
+      "processes": 100,
+      "rss_sum_kib": 1142304,
+      "rss_median_kib": 11416.0
+    },
+    {
+      "handshake_ms": {
+        "p50": 25.625,
+        "p95": 28.681,
+        "p99": 30.34
+      },
+      "retries": 0,
+      "max_ms": 33.132,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 100,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      }
+    },
+    {
+      "seconds": 0.15,
+      "calls": 500,
+      "action_ms": {
+        "p50": 1.246,
+        "p95": 1.891,
+        "p99": 2.225
+      },
+      "viewers": 100,
+      "first_bytes": 76200,
+      "patch_bytes": 233800,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 600,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      },
+      "processes": 100,
+      "rss_sum_kib": 1213520,
+      "rss_median_kib": 12128.0
+    }
+  ],
+  [
+    {
+      "mode": "shop",
+      "opened": 100,
+      "startup_s": 0.18,
+      "open_ms": {
+        "p50": 5.751,
+        "p95": 8.604,
+        "p99": 9.561
+      },
+      "processes": 100,
+      "rss_sum_kib": 1149328,
+      "rss_median_kib": 11504.0
+    },
+    {
+      "handshake_ms": {
+        "p50": 26.369,
+        "p95": 28.473,
+        "p99": 28.626
+      },
+      "retries": 0,
+      "max_ms": 29.165,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 100,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      }
+    },
+    {
+      "seconds": 0.15,
+      "calls": 500,
+      "action_ms": {
+        "p50": 1.268,
+        "p95": 1.877,
+        "p99": 2.241
+      },
+      "viewers": 100,
+      "first_bytes": 76200,
+      "patch_bytes": 233800,
+      "metrics": {
+        "active": 100,
+        "capacity": 100,
+        "commands": 600,
+        "expired": 0,
+        "public_cache": {
+          "bytes": 0,
+          "entries": 0,
+          "hits": 0,
+          "misses": 0
+        },
+        "restarts": 0,
+        "viewers": 100,
+        "warm": 0
+      },
+      "processes": 100,
+      "rss_sum_kib": 1222480,
+      "rss_median_kib": 12272.0
+    }
+  ]
+]

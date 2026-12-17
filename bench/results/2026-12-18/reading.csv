@@ -1,0 +1,25 @@
+site,scripts,status,open_ms,probe_ms,rss_kib,text_chars,snapshot_bytes,truncated,marker,match,snapshot_match,error
+example,none,200,142,142,22656,157,133,False,documentation examples,True,False,
+lenta,none,200,140,143,25712,20000,4170,False,новости,True,True,
+ria,none,200,175,177,26944,18565,4281,False,новости,True,True,
+habr,none,,177,,,,,,читать далее,,,"{""error"":""request failed: error sending request for uri (https://habr.com/ru/articles/): client error (Connect): unexpected EOF""}"
+gosuslugi,none,200,97,98,21712,90,406,False,услуги по,False,False,
+python,none,200,704,707,26464,14695,4203,False,interpreter,True,True,
+wikipedia,none,,15005,,,,,,nuclear fusion,,,"{""error"":""request failed: error sending request for uri (https://en.wikipedia.org/wiki/Fusion_power): operation timed out""}"
+mdn,none,200,564,566,26208,3694,4160,False,fetch(),True,True,
+react,none,200,1326,1332,29712,16417,4208,False,useState,True,False,
+rust,none,200,462,465,24784,20000,4151,False,scope,True,True,
+vite,none,200,328,330,24160,10115,4223,False,getting started,True,True,
+ladcraft,none,200,309,311,28992,11999,4288,False,заказать демо,False,True,
+example,inline,200,74,75,21616,157,133,False,documentation examples,True,False,
+lenta,inline,200,347,350,49024,20000,4170,False,новости,True,True,
+ria,inline,200,337,340,33344,18565,4281,False,новости,True,True,
+habr,inline,,194,,,,,,читать далее,,,"{""error"":""request failed: error sending request for uri (https://habr.com/ru/articles/): client error (Connect): unexpected EOF""}"
+gosuslugi,inline,200,56,56,22192,90,406,False,услуги по,False,False,
+python,inline,200,209,211,25568,14695,4265,False,interpreter,True,True,
+wikipedia,inline,,15005,,,,,,nuclear fusion,,,"{""error"":""request failed: error sending request for uri (https://en.wikipedia.org/wiki/Fusion_power): operation timed out""}"
+mdn,inline,200,182,184,24816,3694,4178,False,fetch(),True,True,
+react,inline,200,233,239,28640,16417,4139,False,useState,True,False,
+rust,inline,200,109,112,23760,20000,4154,False,scope,True,True,
+vite,inline,200,188,190,24432,10115,4223,False,getting started,True,True,
+ladcraft,inline,200,79,80,23536,11999,4209,False,заказать демо,False,True,

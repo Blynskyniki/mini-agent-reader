@@ -1,0 +1,46 @@
+round,engine,task,success,evidence,answer,failure,seconds,rss_kib,cpu_s,input_tokens,output_tokens,tool_bytes,model_steps,calls,operations
+1,mar,manual,0,1,0,model step limit,15.87,21808,0.06,11515,863,2654,10,10,open click extract open click extract click! snapshot open click
+1,chromium,manual,0,1,0,model step limit,22.82,422256,0.38,8454,574,1133,10,10,open snapshot click snapshot click open click! open snapshot click
+1,browserd,manual,1,1,1,,7.99,415408,0.19,3979,251,658,6,5,open snapshot click snapshot extract
+1,mar,catalog,0,0,1,state mismatch,2.99,16864,0.01,2287,150,1144,3,2,open extract
+1,chromium,catalog,0,0,1,state mismatch,3.14,388016,0.04,1620,147,548,3,2,open snapshot
+1,browserd,catalog,1,1,1,,8.45,415648,0.16,3310,340,655,5,4,open snapshot extract click
+1,mar,form,1,1,1,,4.16,18080,0.01,2843,219,938,4,3,open fill click
+1,chromium,form,1,1,1,,6.4,410752,0.14,3863,291,510,6,5,open snapshot fill click snapshot
+1,browserd,form,1,1,1,,11.33,423584,0.2,5896,505,636,8,7,open snapshot fill click extract snapshot extract
+1,mar,spa,1,1,1,,6.3,17488,0.02,5362,361,1301,6,5,open click snapshot click extract
+1,chromium,spa,0,0,0,model step limit,12.43,413280,0.21,7953,675,754,10,10,open snapshot click snapshot click extract snapshot click extract click
+1,browserd,spa,1,1,1,,10.73,418496,0.18,6042,413,843,8,7,open snapshot click snapshot extract click snapshot
+1,mar,modal,1,1,1,,6.33,17232,0.0,4689,310,1258,6,5,open click click extract snapshot
+1,chromium,modal,1,1,1,,11.52,405392,0.17,8003,572,870,10,9,open snapshot click snapshot click snapshot extract click snapshot
+1,browserd,modal,1,1,1,,9.08,416080,0.18,4811,346,714,7,6,open snapshot click snapshot click snapshot
+2,browserd,manual,0,1,0,model step limit,14.75,433760,0.28,8806,634,1246,10,10,open snapshot click extract click! snapshot open snapshot click extract
+2,mar,manual,0,1,0,model step limit,12.08,21568,0.04,11629,654,2760,10,10,open click extract snapshot open click extract open click extract
+2,chromium,manual,0,1,0,model step limit,21.6,418464,0.38,8629,627,1201,10,10,open snapshot click snapshot click open click! snapshot click snapshot
+2,browserd,catalog,0,0,1,state mismatch,7.46,413792,0.16,4418,342,988,6,5,open snapshot click snapshot extract
+2,mar,catalog,0,0,1,state mismatch,3.52,16528,0.01,2287,230,1144,3,2,open extract
+2,chromium,catalog,0,0,1,state mismatch,5.07,385440,0.07,2477,255,682,4,3,open snapshot extract
+2,browserd,form,1,1,1,,12.36,426128,0.19,7223,628,768,9,8,open snapshot fill click snapshot extract snapshot extract
+2,mar,form,1,1,1,,10.08,17520,0.02,5394,813,1468,6,5,open fill click extract snapshot
+2,chromium,form,1,1,1,,6.84,342016,0.14,4923,366,548,7,6,open snapshot fill click snapshot extract
+2,browserd,spa,1,1,1,,9.93,415456,0.2,6094,409,835,8,7,open snapshot click snapshot click snapshot extract
+2,mar,spa,1,1,1,,5.73,17920,0.0,5234,305,1301,6,5,open click snapshot click extract
+2,chromium,spa,1,1,1,,9.42,407504,0.13,6729,554,654,9,8,open snapshot click snapshot extract click snapshot extract
+2,browserd,modal,1,1,1,,8.86,425504,0.19,5913,369,807,8,7,open snapshot click snapshot click snapshot extract
+2,mar,modal,1,1,1,,7.75,17856,0.0,6055,418,1648,7,6,open click extract snapshot click snapshot
+2,chromium,modal,0,0,0,model step limit,11.19,416816,0.19,8092,581,928,10,10,open snapshot click snapshot click snapshot click snapshot open snapshot
+3,chromium,manual,1,1,1,,21.65,367216,0.29,8803,611,1059,10,9,open snapshot click snapshot open click! snapshot click extract
+3,browserd,manual,0,1,0,model step limit,15.84,435984,0.28,8893,716,1246,10,10,open snapshot click extract click! snapshot open snapshot click extract
+3,mar,manual,1,1,1,,11.28,21232,0.03,9460,693,2021,9,8,open click extract click! snapshot open click extract
+3,chromium,catalog,0,0,1,state mismatch,4.91,386672,0.06,2474,267,682,4,3,open snapshot extract
+3,browserd,catalog,0,0,1,state mismatch,11.28,423808,0.2,6896,606,1253,8,7,open snapshot click snapshot extract click extract
+3,mar,catalog,1,1,1,,4.87,17872,0.0,3369,296,1367,4,3,open extract click
+3,chromium,form,1,1,1,,7.05,408912,0.16,4833,367,548,7,6,open snapshot fill click snapshot extract
+3,browserd,form,1,1,1,,8.72,417488,0.18,4927,397,554,7,6,open snapshot fill click snapshot extract
+3,mar,form,1,1,1,,6.57,18304,0.0,5446,373,1468,6,5,open fill click extract snapshot
+3,chromium,spa,0,0,0,model step limit,11.67,413696,0.17,7907,673,859,10,10,open snapshot click snapshot extract click snapshot extract click snapshot
+3,browserd,spa,0,0,0,model step limit,13.7,332304,0.22,8601,639,1203,10,10,open snapshot click snapshot extract click snapshot click extract snapshot
+3,mar,spa,1,1,1,,7.72,17952,0.01,5880,454,1338,7,6,open click extract click extract snapshot
+3,chromium,modal,0,1,0,model step limit,10.08,412016,0.16,7913,585,922,10,10,open snapshot click snapshot click snapshot extract click snapshot click
+3,browserd,modal,1,1,1,,8.55,424464,0.2,4811,340,714,7,6,open snapshot click snapshot click snapshot
+3,mar,modal,1,1,1,,4.47,17648,0.0,3656,246,1206,5,4,open click click snapshot
