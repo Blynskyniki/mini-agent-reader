@@ -97,6 +97,8 @@ pub struct Handles {
 /// The page document, shared between Rust and every JS handle.
 #[derive(Clone)]
 pub struct SharedDoc {
+    // None invalidates all rows. A session starts tracking after its first snapshot.
+    edits: Rc<RefCell<Option<Vec<u32>>>>,
     epoch: Rc<std::cell::Cell<u64>>,
     doc: Rc<RefCell<Document>>,
     handles: Rc<RefCell<Handles>>,
@@ -105,6 +107,7 @@ pub struct SharedDoc {
 impl SharedDoc {
     pub fn new(doc: Document) -> Self {
         SharedDoc {
+            edits: Default::default(),
             epoch: Default::default(),
             doc: Rc::new(RefCell::new(doc)),
             handles: Rc::new(RefCell::new(Handles::default())),
@@ -120,7 +123,41 @@ impl SharedDoc {
     pub fn epoch(&self) -> u64 {
         self.epoch.get()
     }
+    pub fn track_edits(&self) {
+        *self.edits.borrow_mut() = Some(Vec::new());
+    }
+    pub fn take_edits(&self) -> Option<Vec<u32>> {
+        self.edits.borrow_mut().take()
+    }
+    pub fn changed_value(&self, id: u32) {
+        let mut edits = self.edits.borrow_mut();
+        if let Some(ids) = edits.as_mut() {
+            if ids.len() >= 64 {
+                *edits = None;
+            } else if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    fn replace_text(&self, id: NodeId, value: JsString) {
+        // Replacing a single text child cannot change the element topology.
+        let simple = {
+            let doc = self.borrow();
+            let n = doc.node(id);
+            n.first_child == n.last_child
+                && n.first_child
+                    .is_some_and(|c| matches!(doc.data(c), NodeData::Text(_)))
+        };
+        if simple {
+            self.changed_value(id.as_u32());
+            self.epoch.set(self.epoch.get().wrapping_add(1));
+            self.doc.borrow_mut().set_text_content(id, value);
+        } else {
+            self.borrow_mut().set_text_content(id, value);
+        }
+    }
     pub fn borrow_mut(&self) -> std::cell::RefMut<'_, Document> {
+        *self.edits.borrow_mut() = None;
         self.epoch.set(self.epoch.get().wrapping_add(1));
         self.doc.borrow_mut()
     }
@@ -133,6 +170,7 @@ impl SharedDoc {
             .map_err(|doc| SharedDoc {
                 doc,
                 handles,
+                edits: self.edits,
                 epoch: self.epoch,
             })
     }
@@ -661,7 +699,7 @@ impl DomNode {
 
     #[qjs(set, rename = "textContent", configurable)]
     fn set_text_content(&self, value: JsString) {
-        self.doc.borrow_mut().set_text_content(self.id, value);
+        self.doc.replace_text(self.id, value);
     }
 
     #[qjs(get, configurable)]
@@ -671,7 +709,7 @@ impl DomNode {
 
     #[qjs(set, rename = "innerText", configurable)]
     fn set_inner_text(&self, value: JsString) {
-        self.doc.borrow_mut().set_text_content(self.id, value);
+        self.doc.replace_text(self.id, value);
     }
 
     #[qjs(skip)]

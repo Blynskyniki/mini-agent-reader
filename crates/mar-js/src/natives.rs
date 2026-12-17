@@ -104,6 +104,11 @@ pub fn install<N: NetworkProvider + 'static>(
     let api = Object::new(ctx.clone())?;
 
     let document = doc.clone();
+    let edits = doc.clone();
+    api.set(
+        "changed_value",
+        Func::from(move |id: u32| edits.changed_value(id)),
+    )?;
     api.set("epoch", Func::from(move || document.epoch() as f64))?;
     api.set("measure", Func::from(crate::layout::measure))?;
     api.set("layout", Func::from(crate::layout::layout))?;

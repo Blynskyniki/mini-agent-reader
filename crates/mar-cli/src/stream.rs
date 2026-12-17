@@ -8,6 +8,7 @@ use mar_net::{DocumentChunk, HttpClient, PageNetwork};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -53,6 +54,49 @@ pub fn print(client: &HttpClient, url: String, options: &RenderOptions) -> Resul
     )
 }
 
+// Script discovery must not turn synchronous after the first eight URLs.
+// A navigation owns its queue. Each request still observes the page policy,
+// cookie jar and deadline. Results are consumed in document order.
+type Download = Box<dyn FnOnce() + Send>;
+
+struct Downloads {
+    send: mpsc::Sender<Download>,
+    pending: Arc<Mutex<Receiver<Download>>>,
+    workers: usize,
+}
+
+impl Downloads {
+    fn new() -> Self {
+        let (send, receive) = mpsc::channel();
+        Self {
+            send,
+            pending: Arc::new(Mutex::new(receive)),
+            workers: 0,
+        }
+    }
+
+    fn submit(&mut self, job: Download) -> Result<()> {
+        if self.workers < 8 {
+            let pending = self.pending.clone();
+            let worker = std::thread::Builder::new().spawn(move || {
+                loop {
+                    let request = pending.lock().unwrap().recv();
+                    let Ok(download) = request else { break };
+                    download();
+                }
+            });
+            match worker {
+                Ok(_) => self.workers += 1,
+                Err(error) if self.workers == 0 => return Err(error.into()),
+                Err(_) => {}
+            }
+        }
+        self.send
+            .send(job)
+            .map_err(|_| anyhow::anyhow!("download queue closed"))
+    }
+}
+
 struct Script {
     id: NodeId,
     module: bool,
@@ -66,6 +110,8 @@ struct Loader<'a> {
     url: Url,
     deadline: Instant,
     profile: Option<(&'a Profile, u64)>,
+    styles: HashMap<String, String>,
+    downloads: Downloads,
     external: usize,
     page: Option<LivePage>,
     deferred: Vec<Script>,
@@ -98,14 +144,13 @@ impl Loader<'_> {
                 s.user_agent = self.client.config().user_agent.clone();
             }
             if self.profile.is_some() && self.options.external_scripts {
-                let sheets = external_styles(&page, &self.client, &self.url, self.deadline);
-                if !sheets.is_empty() {
-                    page.eval_json(&format!(
-                        "globalThis.__marExternal={}",
-                        serde_json::to_string(&sheets)?
-                    ))
-                    .map_err(anyhow::Error::msg)?;
-                }
+                external_styles(
+                    &mut page,
+                    &self.client,
+                    &self.url,
+                    self.deadline,
+                    &mut self.styles,
+                )?;
             }
             page.enable_layout().map_err(anyhow::Error::msg)?;
             if self.profile.is_some() {
@@ -175,19 +220,18 @@ impl Loader<'_> {
             origin = url.to_string();
             let client = self.client.clone();
             let base = self.url.clone();
-            let fetch = move || {
+            let deadline = self.deadline;
+            self.downloads.submit(Box::new(move || {
+                if Instant::now() >= deadline {
+                    return;
+                }
                 let result = client
                     .get_script(url.as_str(), &base)
                     .ok()
                     .filter(|r| r.ok())
                     .map(|r| r.body);
                 let _ = tx.send(result);
-            };
-            if self.external <= 8 {
-                std::thread::spawn(fetch);
-            } else {
-                fetch();
-            }
+            }))?;
         } else {
             let _ = tx.send(Some(doc.text_content(id)));
             if module {
@@ -268,6 +312,8 @@ pub fn load(
         deadline,
         options,
         profile,
+        styles: Default::default(),
+        downloads: Downloads::new(),
         external: 0,
         page: None,
         deferred: vec![],
@@ -337,6 +383,19 @@ pub fn load(
         }
     }
     let mut doc = parser.finish();
+    // A parser-blocking script can initialize QuickJS before later stylesheet links exist.
+    if profile.is_some()
+        && options.external_scripts
+        && loader.page.is_some()
+        && Instant::now() < deadline
+    {
+        let client = loader.client.clone();
+        let base = loader.url.clone();
+        let mut styles = std::mem::take(&mut loader.styles);
+        let page = loader.runtime(&mut doc)?;
+        external_styles(page, &client, &base, deadline, &mut styles)?;
+        std::mem::swap(&mut doc, &mut page.document().borrow_mut());
+    }
     if !loader.deferred.is_empty() || !loader.asynchronous.is_empty() {
         let page = loader.runtime(&mut doc)?;
         page.state().borrow_mut().ready_state = "interactive";
@@ -374,14 +433,15 @@ pub fn load(
 /// Fetch only same-origin sheets so the page cannot read arbitrary
 /// cross-origin response bodies through the style bridge.
 fn external_styles(
-    page: &LivePage,
+    page: &mut LivePage,
     client: &HttpClient,
     base: &Url,
     deadline: Instant,
-) -> HashMap<String, String> {
+    sheets: &mut HashMap<String, String>,
+) -> Result<()> {
     let doc = page.document().borrow();
-    let mut sheets = HashMap::new();
-    let mut remaining = 1024 * 1024;
+    let previous = sheets.len();
+    let mut remaining = 1024 * 1024 - sheets.values().map(String::len).sum::<usize>();
     let urls = mar_dom::query_selector_all(&doc, doc.root(), "link[rel=stylesheet][href]")
         .unwrap_or_default();
     for id in urls.into_iter().take(6) {
@@ -407,5 +467,13 @@ fn external_styles(
             sheets.insert(href.to_owned(), body.body);
         }
     }
-    sheets
+    drop(doc);
+    if sheets.len() != previous {
+        page.eval_json(&format!(
+            "(globalThis.__marExternal={},true)",
+            serde_json::to_string(sheets)?
+        ))
+        .map_err(anyhow::Error::msg)?;
+    }
+    Ok(())
 }

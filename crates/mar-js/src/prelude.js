@@ -319,14 +319,15 @@
     if (i >= 0) list.splice(i, 1);
   }
 
-  function fireOn(target, event) {
+  function fireOn(target, event, capture = false) {
     const list = listenerList(target, event.type, false);
     // Also honour the inline `onclick`-style property.
-    const inline = target['on' + event.type];
+    const inline = !capture && target['on' + event.type];
     const handlers = list ? list.slice() : [];
     event.currentTarget = target;
     for (const entry of handlers) {
       if (event._stoppedImmediate) return;
+      if (entry.capture !== capture || !list.includes(entry)) continue;
       if (entry.once) removeEventListener.call(target, event.type, entry.handler, entry.capture);
       try {
         if (typeof entry.handler === 'function') entry.handler.call(target, event);
@@ -355,23 +356,26 @@
       path.push(n);
       n = n.parentNode;
     }
-    if (event.bubbles !== false) {
-      for (let i = path.length - 1; i >= 0; i--) {
-        if (event._stopped) break;
-        event.eventPhase = 1;
-        fireOn(path[i], event);
-      }
+    if (this === document || path.at(-1) === document) path.push(globalThis);
+    // A delegate registered on an ancestor belongs to exactly one phase.
+    event.eventPhase = 1;
+    for (let i = path.length - 1; i >= 0 && !event._stopped; i--) {
+      fireOn(path[i], event, true);
     }
-    event.eventPhase = 2;
-    if (!event._stopped) fireOn(this, event);
+    if (!event._stopped) {
+      event.eventPhase = 2;
+      fireOn(this, event, true);
+      if (!event._stoppedImmediate) fireOn(this, event);
+    }
     if (event.bubbles) {
       event.eventPhase = 3;
       for (const ancestor of path) {
         if (event._stopped) break;
         fireOn(ancestor, event);
       }
-      if (!event._stopped) fireOn(globalThis, event);
     }
+    event.currentTarget = null;
+    event.eventPhase = 0;
     return !event.defaultPrevented;
   }
 
@@ -859,7 +863,9 @@
       return raw ?? '';
     },
     set(v) {
-      values.set(keyOf(this), String(v));
+      const key = keyOf(this);
+      values.set(key, String(v));
+      if (typeof key === 'number') native.changed_value(key);
     },
   });
 
@@ -3760,18 +3766,27 @@
     Object.setPrototypeOf(sessionStorage, globalThis.Storage.prototype);
   } catch (e) { /* a frozen storage object keeps its own prototype */ }
 
-  // Style sheets are constructed by design systems that adopt them into a
-  // shadow root, which nothing here has; the object exists so the call that
-  // makes one does not throw before the fallback path runs.
+  // Keep the cascade and client projection on the same style text after CSSOM edits.
+  const adoptedNodes = new Map();
+  function publishRules(sheet) {
+    const owner = sheet.ownerNode?.localName === 'style' ? sheet.ownerNode : adoptedNodes.get(sheet);
+    if (!owner) return;
+    owner.textContent = sheet.cssRules.map(rule => rule.cssText).join('\n');
+  }
   globalThis.CSSStyleSheet = class CSSStyleSheet {
     constructor() { this.cssRules = []; this.rules = this.cssRules; this.disabled = false; }
     insertRule(rule, index = this.cssRules.length) {
       this.cssRules.splice(index, 0, { cssText: String(rule) });
+      publishRules(this);
       return index;
     }
-    deleteRule(index) { this.cssRules.splice(index, 1); }
+    deleteRule(index) { this.cssRules.splice(index, 1); publishRules(this); }
     replace(text) { this.replaceSync(text); return Promise.resolve(this); }
-    replaceSync(text) { this.cssRules = [{ cssText: String(text) }]; this.rules = this.cssRules; }
+    replaceSync(text) {
+      this.cssRules = text ? [{ cssText: String(text) }] : [];
+      this.rules = this.cssRules;
+      publishRules(this);
+    }
   };
   globalThis.StyleSheet = globalThis.CSSStyleSheet;
   globalThis.CSSRule = class CSSRule {};
@@ -4696,13 +4711,13 @@
       const key = keyOf(this);
       if (!sheets.has(key)) {
         const sheet = new globalThis.CSSStyleSheet();
-        sheet.ownerNode = this;
         sheet.href = this.tagName === 'LINK' ? this.href : null;
         sheet.media = { mediaText: this.getAttribute('media') ?? '', length: 0, item: () => null, appendMedium: noop, deleteMedium: noop };
         sheet.title = this.getAttribute('title');
         sheet.type = 'text/css';
         sheet.parentStyleSheet = null;
         if (this.tagName === 'STYLE') sheet.replaceSync(this.textContent);
+        sheet.ownerNode = this;
         sheets.set(key, sheet);
       }
       return sheets.get(key);
@@ -5136,7 +5151,19 @@
   let adoptedStyleSheets = [];
   define(document, 'adoptedStyleSheets', {
     get: () => adoptedStyleSheets,
-    set: (v) => { adoptedStyleSheets = Array.from(v); },
+    set: (v) => {
+      const next = Array.from(v);
+      if (next.some(sheet => !(sheet instanceof globalThis.CSSStyleSheet))) throw new TypeError('Expected CSSStyleSheet');
+      for (const node of adoptedNodes.values()) node.remove();
+      adoptedNodes.clear();
+      adoptedStyleSheets = next;
+      for (const sheet of new Set(next)) {
+        const node = document.createElement('style');
+        adoptedNodes.set(sheet, node);
+        publishRules(sheet);
+        (document.head || document.documentElement).appendChild(node);
+      }
+    },
   });
   define(document, 'timeline', { get: () => new globalThis.DocumentTimeline() });
   define(document, 'rootElement', { get: () => null });

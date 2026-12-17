@@ -150,6 +150,33 @@ pub fn extract(doc: &Document) -> Article {
 
     let candidates = score_candidates(&work, body);
     let best = pick_best(&work, &candidates);
+    // A landing page with several substantial sections can have one card
+    // score above the rest. Retain the cleaned document if that card covers
+    // only a small fraction of a page with independent headings.
+    if let Some(candidate) = &best
+        && candidate.text_len < 1200
+    {
+        let headings = work
+            .descendants(body)
+            .filter(|&node| {
+                work.element(node)
+                    .is_some_and(|e| matches!(e.local_name().as_ref(), "h1" | "h2"))
+            })
+            .take(4)
+            .count();
+        if headings >= 4 {
+            let text_len = visible_text(&work, body).chars().count();
+            if text_len > candidate.text_len.saturating_mul(5) {
+                return Article {
+                    root: body,
+                    document: work,
+                    text_len,
+                    score: candidate.score,
+                    fell_back: true,
+                };
+            }
+        }
+    }
 
     match best {
         Some(best) if best.text_len >= MIN_ARTICLE_CHARS => {

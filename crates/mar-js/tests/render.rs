@@ -1431,3 +1431,54 @@ fn renewing_the_turn_restores_the_timer_budget_without_time_travel() {
         r#""xxxx""#
     );
 }
+
+#[test]
+fn delegated_handlers_run_once_in_their_registered_phase() {
+    let out = render(
+        r#"<body><main><button>Run</button></main><output></output>
+        <script>
+        const log=[], parent=document.querySelector('main'), btn=document.querySelector('button');
+        parent.addEventListener('click',e=>log.push('bubble'+e.eventPhase));
+        parent.addEventListener('click',e=>log.push('capture'+e.eventPhase),true);
+        btn.addEventListener('click',e=>log.push('target'+e.eventPhase));
+        btn.click();
+        document.querySelector('output').textContent=log.join('/');
+        </script></body>"#,
+    );
+    assert!(
+        out.html.contains("capture1/target2/bubble3"),
+        "{}",
+        out.html
+    );
+}
+
+#[test]
+fn cssom_edits_reach_geometry_and_the_mirrored_document() {
+    let mut page = Page::new(
+        "<head><style></style></head><body><button>Open</button>",
+        "https://example.com/",
+        Limits::default(),
+        NoNetwork,
+    )
+    .unwrap();
+    page.enable_layout().unwrap();
+    let result = page
+        .eval_json(
+            r#"(() => {
+        const b=document.querySelector('button'), sheet=document.querySelector('style').sheet;
+        sheet.insertRule('button {width:101px}',0);
+        const first=b.offsetWidth;
+        const extra=new CSSStyleSheet();
+        extra.replaceSync('button {width:132px}');
+        document.adoptedStyleSheets=[extra];
+        const second=b.offsetWidth;
+        extra.replaceSync('button {width:144px}');
+        const third=b.offsetWidth;
+        document.adoptedStyleSheets=[];
+        return [first,second,third,b.offsetWidth];
+    })()"#,
+        )
+        .unwrap();
+    assert_eq!(result, "[101,132,144,101]");
+    assert!(mar_dom::document_html(&page.document().borrow()).contains("width:101px"));
+}

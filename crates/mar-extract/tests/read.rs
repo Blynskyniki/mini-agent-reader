@@ -244,3 +244,21 @@ fn nested_lists_indent_correctly() {
     assert!(md.contains("  - Nested a"), "nested indent\n{md}");
     assert!(md.contains("2. Second"), "ordered counter continues\n{md}");
 }
+
+#[test]
+fn independent_landing_sections_are_not_reduced_to_a_single_card() {
+    let mut html = String::from("<body><nav>Skip menu</nav><main><h1>Overview</h1>");
+    for n in 1..=8 {
+        html.push_str(&format!(
+            "<section><h2>Topic {n}</h2><p>{}</p></section>",
+            "A short, useful example of the application in this particular section. ".repeat(5)
+        ));
+    }
+    html.push_str("</main></body>");
+    let reading = read(&mar_dom::parse_html(&html).document, &options());
+    assert!(
+        reading.content.contains("Topic 1") && reading.content.contains("Topic 8"),
+        "{}",
+        reading.content
+    );
+}
