@@ -1071,7 +1071,7 @@ fn open_document(
             for (i, source) in init_scripts.iter().enumerate() {
                 page.eval_script(source, &format!("init script #{i}"));
             }
-            let outcome = page.run();
+            let outcome = page.run_with_output(false);
             let doc = page.document().snapshot();
             let target = &mut browser.targets[index];
             target.page = Some(page);

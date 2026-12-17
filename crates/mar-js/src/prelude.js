@@ -8,6 +8,8 @@
 (function () {
   const native = __mar;
   delete globalThis.__mar;
+  globalThis.__marSolve=native.layout;
+  globalThis.__marEpoch=native.epoch;
 
   const NodeProto = Node.prototype;
   const define = (obj, name, desc) =>
@@ -954,16 +956,16 @@
     };
 
     const build = () => {
-      const sheets = document.querySelectorAll('style');
+      const fingerprint = native.epoch();
+      if (rules && fingerprint === builtFrom) return rules;
+      const sheets = document.querySelectorAll('style,link[rel=stylesheet]');
       // Cheap staleness check: a page that adds a stylesheet gets a rebuild,
       // and one that does not pays for the cascade exactly once.
-      let fingerprint = sheets.length;
-      for (const sheet of sheets) fingerprint += (sheet.textContent || '').length;
-      if (rules && fingerprint === builtFrom) return rules;
       rules = [];
       for (const sheet of sheets) {
         try {
-          parseSheet(sheet.textContent || '', rules);
+          const css = sheet.localName === 'link' ? globalThis.__marExternal?.[sheet.getAttribute('href')] : sheet.textContent;
+          if (typeof css === 'string') parseSheet(css, rules);
         } catch (e) { /* one unreadable sheet is not the others' problem */ }
       }
       // Document order within a specificity, as the cascade requires.

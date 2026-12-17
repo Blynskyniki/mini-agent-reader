@@ -94,7 +94,7 @@ pub struct Rendered {
 }
 
 pub struct Renderer {
-    client: HttpClient,
+    pub(crate) client: HttpClient,
 }
 
 impl Renderer {
@@ -111,9 +111,18 @@ impl Renderer {
     /// that moved a URL, and consent or region gates, both work this way, so
     /// without this a caller frequently gets a stub page.
     pub fn render(&self, url: &str, options: &RenderOptions) -> anyhow::Result<Rendered> {
+        self.render_output(url, options, true)
+    }
+
+    fn render_output(
+        &self,
+        url: &str,
+        options: &RenderOptions,
+        serialize: bool,
+    ) -> anyhow::Result<Rendered> {
         let started = Instant::now();
         self.following_navigation(url, options, |target| {
-            let (mut rendered, next) = self.render_once(target, options, started)?;
+            let (mut rendered, next) = self.render_once(target, options, started, serialize)?;
             rendered.report.url = url.to_owned();
             Ok((rendered, next))
         })
@@ -174,6 +183,7 @@ impl Renderer {
         navigation: &Navigation,
         options: &RenderOptions,
         started: Instant,
+        serialize: bool,
     ) -> anyhow::Result<(Rendered, Option<Navigation>)> {
         let url = navigation.url.as_str();
         let fetch_start = Instant::now();
@@ -253,9 +263,20 @@ impl Renderer {
             scripts_emptied_the_page: false,
         };
 
-        if !options.javascript {
+        if !options.javascript
+            || !document.descendants(document.root()).any(|n| {
+                document.element(n).is_some_and(|e| {
+                    e.local_name().as_ref() == "script"
+                        || e.attrs.iter().any(|a| a.name.local.starts_with("on"))
+                })
+            })
+        {
             report.total_ms = started.elapsed().as_millis();
-            let html = mar_dom::document_html(&document);
+            let html = if serialize {
+                mar_dom::document_html(&document)
+            } else {
+                String::new()
+            };
             return Ok((
                 Rendered {
                     document,
@@ -307,7 +328,7 @@ impl Renderer {
             // must agree, or the disagreement is the fingerprint.
             state.user_agent = self.client.config().user_agent.clone();
         }
-        let outcome = page.run();
+        let outcome = page.run_with_output(serialize);
         for raw in &outcome.cookie_writes {
             self.client.apply_script_cookie(base.as_str(), raw);
         }
@@ -333,7 +354,7 @@ impl Renderer {
                 .collect(),
         );
 
-        let document = page.document().snapshot();
+        let document = std::mem::take(&mut *page.document().borrow_mut());
         report.total_ms = started.elapsed().as_millis();
 
         Ok((
@@ -369,7 +390,7 @@ impl Renderer {
         url: &str,
         options: &RenderOptions,
     ) -> anyhow::Result<(Reading, RenderReport)> {
-        let rendered = self.render(url, options)?;
+        let rendered = self.render_output(url, options, false)?;
         let mut report = rendered.report;
 
         let extract_start = Instant::now();
@@ -403,7 +424,7 @@ impl Renderer {
         // An empty article after a refusal status is not an empty page; it is
         // a page we were not shown. Say which.
         if reading.length < 200
-            && let Some(reason) = Self::describe_block(report.status, rendered.html.len())
+            && let Some(reason) = Self::describe_block(report.status, rendered.source_html.len())
         {
             report.blocked = Some(reason.to_owned());
             if reading.content.trim().is_empty() {
@@ -463,7 +484,7 @@ impl Renderer {
 
             let mut requested = None;
             if options.javascript {
-                let outcome = page.run();
+                let outcome = page.run_with_output(false);
                 for raw in &outcome.cookie_writes {
                     self.client.apply_script_cookie(base.as_str(), raw);
                 }

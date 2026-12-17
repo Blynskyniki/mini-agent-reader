@@ -96,6 +96,11 @@ impl TimerQueue {
         self.fired
     }
 
+    pub fn renew(&mut self, horizon: i64) {
+        self.fired = 0;
+        self.horizon_ms = self.now_ms.saturating_add(horizon);
+    }
+
     pub fn schedule(
         &mut self,
         callback: Persistent<Function<'static>>,

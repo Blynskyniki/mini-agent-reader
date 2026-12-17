@@ -103,6 +103,9 @@ pub fn install<N: NetworkProvider + 'static>(
     let globals = ctx.globals();
     let api = Object::new(ctx.clone())?;
 
+    let document = doc.clone();
+    api.set("epoch", Func::from(move || document.epoch() as f64))?;
+    api.set("layout", Func::from(crate::layout::layout))?;
     install_console(&api, state)?;
     install_timers(&api, state)?;
     install_document(ctx, &api, doc, state)?;

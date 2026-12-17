@@ -28,3 +28,7 @@ url.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+tungstenite.workspace = true
+getrandom = "0.4"
+resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }
+encoding_rs.workspace = true

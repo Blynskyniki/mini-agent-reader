@@ -97,6 +97,7 @@ pub struct Handles {
 /// The page document, shared between Rust and every JS handle.
 #[derive(Clone)]
 pub struct SharedDoc {
+    epoch: Rc<std::cell::Cell<u64>>,
     doc: Rc<RefCell<Document>>,
     handles: Rc<RefCell<Handles>>,
 }
@@ -104,6 +105,7 @@ pub struct SharedDoc {
 impl SharedDoc {
     pub fn new(doc: Document) -> Self {
         SharedDoc {
+            epoch: Default::default(),
             doc: Rc::new(RefCell::new(doc)),
             handles: Rc::new(RefCell::new(Handles::default())),
         }
@@ -115,7 +117,11 @@ impl SharedDoc {
     }
 
     #[inline]
+    pub fn epoch(&self) -> u64 {
+        self.epoch.get()
+    }
     pub fn borrow_mut(&self) -> std::cell::RefMut<'_, Document> {
+        self.epoch.set(self.epoch.get().wrapping_add(1));
         self.doc.borrow_mut()
     }
 
@@ -124,7 +130,11 @@ impl SharedDoc {
         let handles = self.handles.clone();
         Rc::try_unwrap(self.doc)
             .map(RefCell::into_inner)
-            .map_err(|doc| SharedDoc { doc, handles })
+            .map_err(|doc| SharedDoc {
+                doc,
+                handles,
+                epoch: self.epoch,
+            })
     }
 
     /// Forget every handle. Must run while the runtime that owns them is

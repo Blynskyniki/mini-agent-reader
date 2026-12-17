@@ -263,6 +263,60 @@ impl<N: NetworkProvider + 'static> Page<N> {
         self.started.elapsed().as_millis()
     }
 
+    /// Idle time between commands must not exhaust the next action's budget.
+    pub fn begin_turn(&mut self) {
+        let mut state = self.state.borrow_mut();
+        let horizon = state.limits.virtual_horizon_ms;
+        state.timers.renew(horizon);
+        state.started = Instant::now();
+        state.request_count = 0;
+        let deadline = state.started + Duration::from_millis(state.limits.wall_ms);
+        drop(state);
+        self.runtime
+            .set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+    }
+
+    pub fn enable_layout(&mut self) -> Result<(), String> {
+        self.eval_json(include_str!("layout.js").trim_end().trim_end_matches(';'))
+            .map(|_| ())
+    }
+
+    pub fn settle_turn(&mut self) -> bool {
+        for _ in 0..8 {
+            if self.settle() {
+                return true;
+            }
+            let before = self.doc.epoch();
+            let _ = self.eval_json("globalThis.__marObserve?.()");
+            if before == self.doc.epoch() {
+                return self.settle();
+            }
+        }
+        true
+    }
+
+    pub fn parser_script(&mut self, id: NodeId, source: &str, origin: &str, module: bool) {
+        if self.out_of_time() {
+            self.scripts_skipped += 1;
+            return;
+        }
+        if module {
+            self.eval_module(source, origin);
+        } else {
+            self.state.borrow_mut().current_script = Some(id);
+            self.eval_script(source, origin);
+            self.state.borrow_mut().current_script = None;
+        }
+        self.drain_microtasks();
+    }
+
+    pub fn document_ready(&mut self) -> bool {
+        self.state.borrow_mut().ready_state = "interactive";
+        self.fire_ready();
+        self.state.borrow_mut().ready_state = "complete";
+        self.settle_turn()
+    }
+
     fn out_of_time(&self) -> bool {
         self.state.borrow().out_of_time()
     }
@@ -270,6 +324,10 @@ impl<N: NetworkProvider + 'static> Page<N> {
     /// Run every inline `<script>` in document order, then fire the ready
     /// events, then let timers and promises run until the page goes quiet.
     pub fn run(&mut self) -> PageOutcome {
+        self.run_with_output(true)
+    }
+
+    pub fn run_with_output(&mut self, serialize: bool) -> PageOutcome {
         let phase = Instant::now();
         self.run_inline_scripts();
         tracing::debug!(us = phase.elapsed().as_micros(), "phase: inline scripts");
@@ -285,7 +343,7 @@ impl<N: NetworkProvider + 'static> Page<N> {
             truncated = self.settle();
             tracing::debug!(us = phase.elapsed().as_micros(), "phase: scrolled");
         }
-        let outcome = self.finish(truncated);
+        let outcome = self.finish(truncated, serialize);
         tracing::debug!(us = phase.elapsed().as_micros(), "phase: finished");
         outcome
     }
@@ -812,7 +870,7 @@ impl<N: NetworkProvider + 'static> Page<N> {
         })
     }
 
-    fn finish(&mut self, truncated: bool) -> PageOutcome {
+    fn finish(&mut self, truncated: bool, serialize: bool) -> PageOutcome {
         let unhandled: Vec<(usize, String)> = self.rejections.borrow_mut().drain(..).collect();
         {
             let mut state = self.state.borrow_mut();
@@ -826,7 +884,11 @@ impl<N: NetworkProvider + 'static> Page<N> {
         self.runtime.run_gc();
 
         let doc = self.doc.borrow();
-        let html = mar_dom::document_html(&doc);
+        let html = if serialize {
+            mar_dom::document_html(&doc)
+        } else {
+            String::new()
+        };
         let title = doc
             .head()
             .and_then(|h| {
