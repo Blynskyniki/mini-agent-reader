@@ -18,6 +18,53 @@ pub(crate) struct Outgoing<'a> {
     pub body: Option<&'a str>,
     /// Bytes past this are dropped and the response marked truncated.
     pub limit: usize,
+    pub stream: Option<&'a std::sync::mpsc::SyncSender<crate::DocumentChunk>>,
+}
+
+struct Body<'a> {
+    stream: Option<&'a std::sync::mpsc::SyncSender<crate::DocumentChunk>>,
+    bytes: Vec<u8>,
+    remaining: usize,
+}
+impl<'a> Body<'a> {
+    fn start(
+        request: &Outgoing<'a>,
+        url: &str,
+        status: u16,
+        headers: &[(String, String)],
+    ) -> Result<Self, String> {
+        if let Some(tx) = request.stream {
+            let content_type = headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            tx.send(crate::DocumentChunk::Start {
+                url: url.into(),
+                status,
+                content_type,
+            })
+            .map_err(|_| "cancelled")?;
+        }
+        Ok(Self {
+            stream: request.stream,
+            bytes: Vec::new(),
+            remaining: request.limit,
+        })
+    }
+    fn push(&mut self, data: &[u8]) -> Result<bool, String> {
+        let n = data.len().min(self.remaining);
+        if let Some(tx) = self.stream {
+            for part in data[..n].chunks(16384) {
+                tx.send(crate::DocumentChunk::Bytes(part.to_vec()))
+                    .map_err(|_| "cancelled")?;
+            }
+        } else {
+            self.bytes.extend_from_slice(&data[..n]);
+        }
+        self.remaining -= n;
+        Ok(n < data.len())
+    }
 }
 
 /// A response as the transport hands it back: bytes, undecoded.
@@ -265,15 +312,19 @@ pub(crate) mod ureq_transport {
                 use ureq::ResponseExt;
                 response.get_uri().to_string()
             };
-            // +1 so a body exactly at the limit is not reported as truncated.
-            let mut raw = response
-                .body_mut()
-                .with_config()
-                .limit((request.limit + 1) as u64)
-                .read_to_vec()
-                .map_err(|e| e.to_string())?;
-            let truncated = raw.len() > request.limit;
-            raw.truncate(request.limit);
+            let mut out = super::Body::start(&request, &final_url, status, &headers)?;
+            let mut buf = [0; 16384];
+            let mut reader = response.body_mut().as_reader();
+            let truncated = loop {
+                let n = std::io::Read::read(&mut reader, &mut buf).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break false;
+                }
+                if out.push(&buf[..n])? {
+                    break true;
+                }
+            };
+            let raw = out.bytes;
             Ok(Incoming {
                 status,
                 status_text,
@@ -552,19 +603,16 @@ pub(crate) mod browser {
                 .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.to_string(), v.to_owned())))
                 .collect();
 
-            let mut body = Vec::new();
-            let mut truncated = false;
+            let mut out = super::Body::start(request, &final_url, status, &headers)?;
             let mut stream = response.bytes_stream();
+            let mut truncated = false;
             while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(describe)?;
-                let room = request.limit.saturating_sub(body.len());
-                if chunk.len() > room {
-                    body.extend_from_slice(&chunk[..room]);
+                if out.push(&chunk.map_err(describe)?)? {
                     truncated = true;
                     break;
                 }
-                body.extend_from_slice(&chunk);
             }
+            let body = out.bytes;
             Ok(Incoming {
                 status,
                 status_text,

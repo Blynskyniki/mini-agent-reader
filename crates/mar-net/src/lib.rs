@@ -102,6 +102,7 @@ pub enum NetError {
 /// are reused. Cloning is cheap and thread-safe.
 #[derive(Clone)]
 pub struct HttpClient {
+    stream: Option<std::sync::mpsc::SyncSender<DocumentChunk>>,
     /// What opens the sockets: rustls through ureq, or Chrome's handshake
     /// through BoringSSL. `None` when the transport could not be built,
     /// with the reason in `transport_error`.
@@ -128,7 +129,45 @@ pub struct HttpClient {
     prefetched: Arc<std::sync::Mutex<std::collections::HashMap<String, Fetched>>>,
 }
 
+pub enum DocumentChunk {
+    Start {
+        url: String,
+        status: u16,
+        content_type: String,
+    },
+    Bytes(Vec<u8>),
+    End {
+        truncated: bool,
+    },
+    Error(String),
+}
+
 impl HttpClient {
+    /// A bounded pipe lets the network progress while a parser-blocking
+    /// script runs. Dropping the receiver cancels the next body read.
+    pub fn stream_document(
+        &self,
+        nav: mar_js::Navigation,
+    ) -> std::sync::mpsc::Receiver<DocumentChunk> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let mut client = self.for_page();
+        std::thread::spawn(move || {
+            if let Err(e) = client.check_robots(&nav.url) {
+                let _ = tx.send(DocumentChunk::Error(e.to_string()));
+                return;
+            }
+            client.stream = Some(tx.clone());
+            let end = match client.fetch_document(&nav.url, &nav.method, nav.body.as_deref()) {
+                Ok(doc) => DocumentChunk::End {
+                    truncated: doc.truncated,
+                },
+                Err(e) => DocumentChunk::Error(e.to_string()),
+            };
+            let _ = tx.send(end);
+        });
+        rx
+    }
+
     pub fn new(mut config: ClientConfig) -> Self {
         let built: Result<Arc<dyn transport::Transport>, String> = {
             #[cfg(feature = "browser-tls")]
@@ -159,6 +198,7 @@ impl HttpClient {
         };
 
         HttpClient {
+            stream: None,
             transport,
             config: Arc::new(config),
             requests: Arc::new(AtomicUsize::new(0)),
@@ -508,6 +548,10 @@ impl HttpClient {
                 headers: &header_pairs,
                 body,
                 limit: self.config.max_body_bytes,
+                stream: self
+                    .stream
+                    .as_ref()
+                    .filter(|_| kind == ResourceKind::Document),
             })
             .map_err(NetError::Transport)?;
         let transport::Incoming {

@@ -276,3 +276,35 @@ pub fn parse_fragment_document(html: &str, context: &QualName) -> (Document, Nod
     let holder = doc.document_element().unwrap_or_else(|| doc.root());
     (doc, holder)
 }
+
+/// Drive html5ever one blocking script at a time. The parser and the runtime
+/// take turns owning the same arena, so parser handles survive script edits.
+pub struct StreamParser(html5ever::driver::Parser<ArenaSink>);
+
+impl Default for StreamParser {
+    fn default() -> Self {
+        Self(parse_document(ArenaSink::new(), ParseOpts::default()))
+    }
+}
+
+impl StreamParser {
+    pub fn push(&self, chunk: &str) {
+        self.0.input_buffer.push_back(StrTendril::from(chunk));
+    }
+    pub fn advance(&self) -> Option<NodeId> {
+        use markup5ever::TokenizerResult;
+        loop {
+            match self.0.tokenizer.feed(&self.0.input_buffer) {
+                TokenizerResult::Done => return None,
+                TokenizerResult::Script(id) => return Some(id),
+                _ => continue,
+            }
+        }
+    }
+    pub fn arena(&self) -> std::cell::RefMut<'_, Document> {
+        self.0.tokenizer.sink.sink.doc.borrow_mut()
+    }
+    pub fn finish(self) -> Document {
+        self.0.finish().document
+    }
+}
