@@ -28,6 +28,8 @@ mar mcp
 
 ## Интерфейс агента
 
+[Пример открытия формы с разбором ответов](README.md#что-получает-агент-на-ladcraftru) · [JSON выбранных шагов](examples/ladcraft-mcp.json)
+
 В локальном `mar mcp` есть отдельный инструмент `browser`. Первый вызов
 запускает дочерний процесс. Состояние сохраняется до завершения MCP или потери
 воркера. Старые `read`, `links`, `fetch_html`, `metadata`, `evaluate` продолжают
@@ -36,7 +38,7 @@ mar mcp
 Каждый JSON ниже представляет аргументы одного вызова. Подставляйте текущие
 значения `revision`, `ref` и `tab` из ответа.
 
-```json
+```jsonl
 {"op":"open","url":"https://example.com/","new_tab":true}
 {"op":"snapshot","limit":16,"offset":0,"full":true}
 {"op":"find","query":"Learn"}
@@ -76,14 +78,22 @@ server=$!
 # Когда сервер сообщит о готовности
 root=http://127.0.0.1:3040
 lease=$(curl -fsS -X POST -H "Authorization: Bearer $MAR_TOKEN" "$root/sessions")
+# Выводите ссылки только в личном терминале. Откройте нужную в браузере.
+printf 'Управление %s%s\n' "$root" "$(echo "$lease" | jq -r .control)"
+printf 'Наблюдение %s%s\n' "$root" "$(echo "$lease" | jq -r .view)"
 export MAR_SESSION_URL="$root/sessions/$(echo "$lease" | jq -r .session)"
 export MAR_SESSION_KEY="$(echo "$lease" | jq -r .agent_key)"
 curl -fsS -H "Authorization: Bearer $MAR_SESSION_KEY" -d '{"op":"open","url":"https://example.com/"}' "$MAR_SESSION_URL"
+# Эти переменные нужны процессу MCP. Клиент запускает его через stdio.
 env -u MAR_TOKEN mar mcp
 # После завершения MCP
 curl -fsS -X DELETE -H "Authorization: Bearer $MAR_TOKEN" "$MAR_SESSION_URL"
 kill "$server"
 ```
+
+Пример использует Bash, OpenSSL, curl и jq. При ручном запуске `mar mcp`
+ждёт сообщения JSON-RPC в stdin. Для интерактивной проверки без MCP-клиента
+используйте [локальный стенд](README.md#попробовать-за-несколько-минут).
 
 Передавайте MCP-клиенту только `MAR_SESSION_URL` и `MAR_SESSION_KEY`. Удалённое
 подключение требует HTTPS за пределами loopback. У каждой сессии отдельные

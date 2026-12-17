@@ -6,13 +6,127 @@
 
 *[Читать по-русски](README.md)*
 
-MAR turns pages into Markdown and lets agents operate live tabs with Rust,
-HTML5ever and QuickJS. `mar stream` sends provisional text as HTML arrives.
-The MCP `browser` tool retains state and returns changes after actions.
-`mar cloud` provides supervised sessions with client-side DOM rendering,
-same-origin styles and images, and manual takeover.
+**MAR lets an agent and a person share a browser tab.** The agent finds
+controls by name, acts on references and receives changes. A person can
+watch the tab in Live View, take control and return it to the agent.
+For one-off reading use `mar read` or `mar stream`.
 
-[Setup and examples](CLOUD.md) · [Session measurements](bench/2026-12-18.md)
+[Cloud setup (Russian)](CLOUD.md) · [Sample MCP replies](examples/ladcraft-mcp.json) · [Measurements](bench/2026-12-18.md)
+
+## Two views of one tab
+
+```text
+Agent  ←  JSON over MCP  →  MAR · DOM and QuickJS  ←  WebSocket  →  Live View
+          roles and refs       shared tab state                   layout and input
+```
+
+Site JavaScript runs in MAR. The viewer's browser lays out a restricted copy
+of the DOM with styles and same-origin assets. Site scripts cannot run in the
+viewer. The model receives text tool results. The visual tree and frames stay
+out of the conversation.
+
+## Try it locally
+
+Run from the repository root with Rust, Cargo and Python 3 installed.
+
+```bash
+cargo build --locked --release
+python3 bench/cloud.py --demo --binary target/release/mar
+```
+
+Open the first temporary link for manual control. The second is read-only.
+Leave the agent in control. After `ready`, enter the following line in the
+same terminal.
+
+```json
+{"op":"find","query":"Save"}
+```
+
+Replace the placeholder with the button's current `ref` and use the returned
+`revision`.
+
+```json
+{"op":"act","revision":1,"actions":[{"type":"click","ref":"REF_FROM_FIND"}]}
+```
+
+The label changes to **Saved**. Only one button changes in the reply.
+Click **Взять управление** to take control, edit Search and click **Вернуть
+агенту** to give it back. Enter `{"op":"snapshot"}` to see the new value.
+Enter `quit` to stop the demo. This fixture simulates an agent over HTTP.
+
+### Connect an MCP client
+
+```json
+{"mcpServers":{"mar":{"command":"/absolute/path/to/target/release/mar","args":["mcp"]}}}
+```
+
+This starts a private session. To watch the agent in an existing cloud
+session, set `MAR_SESSION_URL` and `MAR_SESSION_KEY` for the MCP process and
+open the corresponding `control` link. Keep viewer links and the admin
+token out of the model's context. See [cloud setup](CLOUD.md#локальный-стенд-облачного-режима).
+
+## What the agent receives
+
+On 18 December 2026 we used the `browser` tool to open the Ladcraft demo
+form without entering or submitting any data. Each line below is one tool's
+arguments. Use live refs, including the full prefix, from your own run.
+
+```jsonl
+{"op":"open","url":"https://ladcraft.ru/","limit":2}
+{"op":"find","query":"Заказать демо"}
+{"op":"act","revision":1,"actions":[{"type":"click","ref":"cfba8efbaefdd1-e154"}]}
+{"op":"snapshot","region":"cfba8efbaefdd1-e1834"}
+```
+
+Search returned four matches. We clicked the header button. The response in
+`result.content[0].text` contained a JSON string. Selected fields follow.
+
+```json
+{
+  "base":1, "revision":2, "ok":true, "resync":true,
+  "changed":[
+    {"name":"Закрыть","ref":"cfba8efbaefdd1-e1812","role":"button"},
+    {"name":"","ref":"cfba8efbaefdd1-e1834","role":"form"},
+    {"name":"Ваше имя","ref":"cfba8efbaefdd1-e1855","region":"cfba8efbaefdd1-e1834","role":"textbox","value":""}
+  ]
+}
+```
+
+`ok` confirms the action ran. The new form confirms the intended effect.
+With `resync: true`, request a fresh snapshot before relying on the full tree.
+For this task the form's `ref` as `region` was sufficient. The reply contained
+four fields, two consent checkboxes, three links and a submit button with
+the same label as the original button. Repeating the click by label would
+have been ambiguous.
+
+The [recorded replies](examples/ladcraft-mcp.json) used 106 tokens for open,
+196 for find, 473 for the click and 558 for the form snapshot. Counts cover
+only the compact text responses using o200k_base. The host agent manages
+its own conversation history. Replace obsolete snapshots when possible.
+
+While the user held control, even a snapshot returned MCP `isError: true`
+with HTTP 409. After the user closed the form and released the tab, a fresh
+search for the name field returned no matches at revision 3. Human actions
+are visible to the agent through subsequent requests.
+
+## MAR, Chromium and BrowserD
+
+BrowserD here refers to LadCraft's Chromium service built on Playwright.
+
+| Decision | MAR | Chromium via Playwright or CDP | BrowserD |
+|---|---|---|---|
+| Agent observations | Bounded JSON, deltas and Markdown | DOM, accessibility tree or screenshots as requested by the client | Interactive or full snapshot with refs, text and screenshots |
+| Actions | Batches, refs and optional revision checks | Locators, input, events and waits | Service commands using refs and keys |
+| Human view | Client-rendered DOM with takeover | Browser window or a separately integrated stream | Chromium frames and built-in handover |
+| Best fit | Many small sessions on known sites | Complex web apps, visual fidelity and PDF | Supervised Chromium workflows in LadCraft |
+| Trade-off | Partial APIs and CSS, possible layout differences | Client must implement observation budgets and handover | Requires Chromium and may need a fresh snapshot after actions |
+
+[Local measurements](bench/2026-12-18.md) with 100 small test forms showed
+10,165 KiB mean worker RSS and 0.60 ms p95 HTTP fill latency on one tab.
+The reader met its text threshold on 237 of 297 Chrome reference pages.
+These figures do not measure interactive task success or BrowserD costs.
+See [Headless Chrome](https://developer.chrome.com/docs/automation-and-testing/headless)
+and [Playwright actionability](https://playwright.dev/docs/actionability).
 
 The reader benchmarks below predate the interactive build. Binary size and
 session costs are measured separately.

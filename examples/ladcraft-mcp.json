@@ -1,0 +1,330 @@
+{
+  "date": "2026-12-18",
+  "tool": "browser",
+  "steps": [
+    {
+      "arguments": {
+        "op": "open",
+        "url": "https://ladcraft.ru/",
+        "limit": 2
+      },
+      "result_text_bytes": 386,
+      "o200k_base_tokens": 106,
+      "parsed_text": {
+        "elements": [
+          {
+            "href": "https://ladcraft.ru/",
+            "name": "",
+            "ref": "cfba8efbaefdd1-e90",
+            "role": "link"
+          },
+          {
+            "name": "Основная навигация",
+            "ref": "cfba8efbaefdd1-e95",
+            "role": "navigation"
+          }
+        ],
+        "next": 2,
+        "revision": 1,
+        "status": 200,
+        "tab": 1,
+        "title": "Ladcraft — платформа автономных ИИ-агентов для бизнеса",
+        "truncated": false,
+        "url": "https://ladcraft.ru/"
+      }
+    },
+    {
+      "arguments": {
+        "op": "find",
+        "query": "Заказать демо"
+      },
+      "result_text_bytes": 674,
+      "o200k_base_tokens": 196,
+      "parsed_text": {
+        "elements": [
+          {
+            "name": "Заказать демо",
+            "ref": "cfba8efbaefdd1-e148",
+            "region": "cfba8efbaefdd1-e95",
+            "role": "button"
+          },
+          {
+            "name": "Заказать демо",
+            "ref": "cfba8efbaefdd1-e154",
+            "role": "button"
+          },
+          {
+            "name": "Заказать демо с экспертом",
+            "ref": "cfba8efbaefdd1-e206",
+            "region": "cfba8efbaefdd1-e170",
+            "role": "button"
+          },
+          {
+            "name": "Заказать демо с экспертом",
+            "ref": "cfba8efbaefdd1-e1799",
+            "region": "cfba8efbaefdd1-e1725",
+            "role": "button"
+          }
+        ],
+        "next": null,
+        "revision": 1,
+        "status": 200,
+        "tab": 1,
+        "title": "Ladcraft — платформа автономных ИИ-агентов для бизнеса",
+        "truncated": false,
+        "url": "https://ladcraft.ru/"
+      }
+    },
+    {
+      "arguments": {
+        "op": "act",
+        "revision": 1,
+        "actions": [
+          {
+            "type": "click",
+            "ref": "cfba8efbaefdd1-e154"
+          }
+        ]
+      },
+      "result_text_bytes": 1478,
+      "o200k_base_tokens": 473,
+      "parsed_text": {
+        "base": 1,
+        "changed": [
+          {
+            "name": "Закрыть",
+            "ref": "cfba8efbaefdd1-e1812",
+            "role": "button"
+          },
+          {
+            "name": "Заказать демо с экспертом",
+            "ref": "cfba8efbaefdd1-e1828",
+            "role": "heading"
+          },
+          {
+            "name": "Оставьте контакты — проведем демонстрацию возможностей, обсудим ваши задачи и ответим на вопросы. Свяжемся в течение рабочего дня.",
+            "ref": "cfba8efbaefdd1-e1831",
+            "role": "text"
+          },
+          {
+            "name": "",
+            "ref": "cfba8efbaefdd1-e1834",
+            "role": "form"
+          },
+          {
+            "name": "Имя*",
+            "ref": "cfba8efbaefdd1-e1848",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "label"
+          },
+          {
+            "name": "*",
+            "ref": "cfba8efbaefdd1-e1852",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "text"
+          },
+          {
+            "name": "Ваше имя",
+            "ref": "cfba8efbaefdd1-e1855",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "textbox",
+            "value": ""
+          },
+          {
+            "name": "Компания*",
+            "ref": "cfba8efbaefdd1-e1858",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "label"
+          },
+          {
+            "name": "*",
+            "ref": "cfba8efbaefdd1-e1862",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "text"
+          },
+          {
+            "name": "Название компании или ИП",
+            "ref": "cfba8efbaefdd1-e1865",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "textbox",
+            "value": ""
+          },
+          {
+            "name": "Телефон*",
+            "ref": "cfba8efbaefdd1-e1868",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "label"
+          },
+          {
+            "name": "*",
+            "ref": "cfba8efbaefdd1-e1872",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "text"
+          }
+        ],
+        "completed": 1,
+        "last": {},
+        "ok": true,
+        "removed": [],
+        "resync": true,
+        "revision": 2,
+        "tab": 1,
+        "truncated": false
+      }
+    },
+    {
+      "arguments": {
+        "op": "snapshot",
+        "region": "cfba8efbaefdd1-e1834"
+      },
+      "result_text_bytes": 2015,
+      "o200k_base_tokens": 558,
+      "parsed_text": {
+        "elements": [
+          {
+            "name": "Ваше имя",
+            "ref": "cfba8efbaefdd1-e1855",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "textbox",
+            "value": ""
+          },
+          {
+            "name": "Название компании или ИП",
+            "ref": "cfba8efbaefdd1-e1865",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "textbox",
+            "value": ""
+          },
+          {
+            "name": "+7…",
+            "ref": "cfba8efbaefdd1-e1875",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "textbox",
+            "value": "+"
+          },
+          {
+            "name": "Например: разбор входящих писем, подготовка отчетов, ответы клиентам в мессенджерах",
+            "ref": "cfba8efbaefdd1-e1883",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "textbox",
+            "value": ""
+          },
+          {
+            "checked": false,
+            "name": "Принимаю условия пользовательского соглашения и политику конфиденциальности",
+            "ref": "cfba8efbaefdd1-e1891",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "checkbox",
+            "value": "on"
+          },
+          {
+            "href": "https://ladcraft.ru/docs/user-agreement.pdf",
+            "name": "пользовательского соглашения",
+            "ref": "cfba8efbaefdd1-e1895",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "link"
+          },
+          {
+            "href": "https://ladcraft.ru/privacy-policy",
+            "name": "политику конфиденциальности",
+            "ref": "cfba8efbaefdd1-e1898",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "link"
+          },
+          {
+            "checked": false,
+            "name": "Даю согласие на обработку персональных данных",
+            "ref": "cfba8efbaefdd1-e1905",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "checkbox",
+            "value": "on"
+          },
+          {
+            "href": "https://ladcraft.ru/personal-data-consent/",
+            "name": "согласие на обработку персональных данных",
+            "ref": "cfba8efbaefdd1-e1909",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "link"
+          },
+          {
+            "name": "Заказать демо",
+            "ref": "cfba8efbaefdd1-e1914",
+            "region": "cfba8efbaefdd1-e1834",
+            "role": "button"
+          }
+        ],
+        "next": null,
+        "revision": 2,
+        "status": 200,
+        "tab": 1,
+        "title": "Ladcraft — платформа автономных ИИ-агентов для бизнеса",
+        "truncated": false,
+        "url": "https://ladcraft.ru/"
+      }
+    },
+    {
+      "viewer": "take"
+    },
+    {
+      "arguments": {
+        "op": "snapshot",
+        "limit": 1
+      },
+      "result": {
+        "isError": true,
+        "content": [
+          {
+            "type": "text",
+            "text": "HTTP 409 Conflict: \"control held by other party\""
+          }
+        ]
+      }
+    },
+    {
+      "viewer": "close dialog, release"
+    },
+    {
+      "arguments": {
+        "op": "find",
+        "query": "Ваше имя"
+      },
+      "result_text_bytes": 213,
+      "o200k_base_tokens": 52,
+      "parsed_text": {
+        "elements": [],
+        "next": null,
+        "revision": 3,
+        "status": 200,
+        "tab": 1,
+        "title": "Ladcraft — платформа автономных ИИ-агентов для бизнеса",
+        "truncated": false,
+        "url": "https://ladcraft.ru/"
+      }
+    },
+    {
+      "arguments": {
+        "op": "snapshot",
+        "limit": 1
+      },
+      "result_text_bytes": 292,
+      "o200k_base_tokens": 81,
+      "parsed_text": {
+        "elements": [
+          {
+            "href": "https://ladcraft.ru/",
+            "name": "",
+            "ref": "cfba8efbaefdd1-e90",
+            "role": "link"
+          }
+        ],
+        "next": 1,
+        "revision": 3,
+        "status": 200,
+        "tab": 1,
+        "title": "Ladcraft — платформа автономных ИИ-агентов для бизнеса",
+        "truncated": false,
+        "url": "https://ladcraft.ru/"
+      }
+    }
+  ]
+}

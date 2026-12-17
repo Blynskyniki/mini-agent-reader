@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/github/license/Blynskyniki/mini-agent-reader)](LICENSE)
 [![English](https://img.shields.io/badge/🇬🇧-English-informational)](README.md)
 
-*[Read in English](README.md)*
+> Архивное описание ридера. [Актуальное руководство на русском](README.md) · [Интерактивные сессии](CLOUD.md) · [English](README.en.md)
 
 Headless-браузер, который выполняет JavaScript, но ничего не отрисовывает, и
 ридер, превращающий готовую страницу в Markdown.
