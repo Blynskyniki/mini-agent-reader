@@ -106,6 +106,8 @@ def signature(message):
 def classify(mar_text, chrome_text, failed):
     if failed:
         return "mar refused"
+    if chrome_text is None:
+        return "mar has text" if mar_text >= 400 else "mar under 400"
     if chrome_text < 400 and mar_text < 400:
         return "both empty"
     if chrome_text < 400:
@@ -116,7 +118,8 @@ def classify(mar_text, chrome_text, failed):
         return "mar partial"
     return "reads"
 
-ORDER = ["reads", "mar partial", "mar empty", "mar refused", "both empty", "chrome empty, mar has text"]
+ORDER = ["reads", "mar partial", "mar empty", "mar refused", "both empty", "chrome empty, mar has text",
+         "mar has text", "mar under 400"]
 
 def chrome_one(chrome, url, budget_ms):
     started = time.perf_counter()
@@ -162,6 +165,9 @@ def mar_pass(binary, urls, timeout_ms, concurrency, extra):
     print(f"  [mar] {len(records)}/{len(urls)} in {time.perf_counter()-started:.0f}s, exit {rc}", flush=True)
     if "panicked" in err:
         print("  " + err[err.find("panicked"):][:400], flush=True)
+    missing = set(urls) - records.keys()
+    if rc or missing:
+        sys.exit(f"incomplete mar run: exit {rc}, {len(missing)} missing URLs")
     return records
 
 def main():
@@ -187,6 +193,9 @@ def main():
     chrome = {}
     if args.chrome_from:
         chrome = json.loads(Path(args.chrome_from).read_text())["chrome"]
+        if not set(urls).issubset(chrome):
+            ap.error("--chrome-from is missing reference URLs")
+        chrome = {url: chrome[url] for url in urls}
         print(f"  [chrome] {len(chrome)} reused from {args.chrome_from}", flush=True)
     elif args.chrome:
         if not args.chrome_binary:
@@ -195,10 +204,13 @@ def main():
         with ThreadPoolExecutor(max_workers=args.chrome_workers) as ex:
             for url, res in zip(urls, ex.map(lambda u: chrome_one(args.chrome_binary, u, args.chrome_budget), urls)):
                 chrome[url] = res
+                if len(chrome) % 50 == 0:
+                    print(f"  [chrome] {len(chrome)}/{len(urls)}", flush=True)
         # The headless shell hangs on a few sites in every batch, more of them
         # the more of it run at once, and a hung Chrome is not a measurement
         # of the site. Those get a second, unhurried try one at a time.
         hung = [u for u in urls if not chrome[u]["ok"]]
+        print(f"  [chrome] retrying {len(hung)} URLs", flush=True)
         for url in hung:
             again = chrome_one(args.chrome_binary, url, args.chrome_budget)
             if again["text"] > chrome[url]["text"]:
@@ -206,7 +218,7 @@ def main():
         print(f"  [chrome] read {sum(1 for r in chrome.values() if r['text'] >= 400)}/{len(urls)} "
               f"in {time.perf_counter()-started:.0f}s; {len(hung)} retried alone", flush=True)
     else:
-        print("  no Chrome column: pass --chrome or --chrome-from; classes will be relative to nothing", flush=True)
+        print("  no Chrome column: reporting absolute mar text counts only", flush=True)
 
     records = mar_pass(args.binary, urls, args.timeout_ms, args.concurrency, args.extra)
     rows = []
@@ -221,7 +233,7 @@ def main():
             "ms": report.get("total_ms"), "scripts_run": report.get("scripts_run"),
             "requests": report.get("subresource_requests"), "truncated": report.get("truncated"),
             "final_url": report.get("final_url"), "errors": report.get("errors") or [],
-            "failure": r.get("error"), "class": classify(r.get("text", 0), ref["text"], failed),
+            "failure": r.get("error"), "class": classify(r.get("text", 0), ref["text"] if chrome else None, failed),
         })
     Path(args.out).write_text(json.dumps({"urls": urls, "chrome": chrome, "rows": rows}, ensure_ascii=False, indent=0))
 

@@ -642,7 +642,7 @@ Known and deliberate:
 cargo test
 ```
 
-About a hundred and thirty tests: DOM structure and serialization round-trips, CSS
+140 tests cover DOM structure and serialization round-trips, CSS
 selector semantics, charset sniffing in the spec's precedence order (including a
 regression for double-decoded koi8-r), SSRF policy, which hosts count as the
 same site, `robots.txt` grouping and longest-match precedence, the cookie jar

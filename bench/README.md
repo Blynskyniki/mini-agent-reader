@@ -88,3 +88,8 @@ Build with `cargo build --release --features mar-cli/browser-tls` first.
   own request. The second may benefit from a warm connection. These numbers
   exclude the link lookup, JSON-RPC envelope, tool definitions and model output.
   The script tests the tool path without running a language model.
+
+Run `python3 bench/gaps.py bench/corpus_results.json` after a paired run to
+group misses and inspect the text counts for every URL. A script error is a
+diagnostic signal, not proof of why content is missing. Without a Chrome
+column, `corpus.py` reports absolute counts using a 400-character cutoff.
