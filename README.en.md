@@ -65,7 +65,24 @@ session, set `MAR_SESSION_URL` and `MAR_SESSION_KEY` for the MCP process and
 open the corresponding `control` link. Keep viewer links and the admin
 token out of the model's context. See [cloud setup](CLOUD.md#локальный-стенд-облачного-режима).
 
+## Keeping agent context small
+
+For server-rendered text, try
+`{"op":"open","url":"https://example.com/","no_js":true,"compact":true}`
+and a bounded `extract`. For interaction or a SPA, omit `no_js`. Leaving
+read-only mode requires a new request and fresh references.
+
+On an open page start with `{"op":"snapshot","compact":true,"viewport":true,"limit":8}`.
+Rows use `[ref,role,name,properties?]`. Use `find` without the viewport filter
+to search the page. Send the live reference and revision to `act`, then merge
+`changed` and `removed` by reference. Refresh after manual control.
+See [HTTP MCP and Live View](CLOUD.md) and the [12-site comparison, 45 agent trials and load tests](bench/2026-12-18-agent.md).
+
 ## What the agent receives
+
+The trace below predates the semantic changes. A later check returned two
+demo buttons. On that same tab, the search response took 426 bytes by default
+and 229 bytes in compact mode. The page hit the 30-second load limit.
 
 On 18 December 2026 we used the `browser` tool to open the Ladcraft demo
 form without entering or submitting any data. Each line below is one tool's

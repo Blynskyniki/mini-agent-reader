@@ -1,6 +1,6 @@
 # Benchmarks
 
-Numbers in the project README come from here. Two harnesses.
+Numbers in the project README come from these harnesses.
 
 ## `run.py` — head to head against Chromium
 
@@ -100,3 +100,85 @@ record (minimum 60 s). A missing URL or non-zero exit fails the measurement.
 Run `python3 bench/test_corpus.py` for the offline harness checks.
 
 See [17 December measurements](2026-12-17.md) for the 0.2.0 evaluation.
+
+## Interactive sessions, public websites and model tasks
+
+See [measurements and limitations](2026-12-18-agent.md). Run from the repository
+root with Python 3.11+ and assertions enabled. Logs are JSON lines on stdout.
+Keep credentials and viewer URLs out of logs. Build the binary first.
+
+```bash
+cargo build --release --locked --features mar-cli/browser-tls
+python3 bench/session.py --binary target/release/mar
+python3 bench/cloud.py --binary target/release/mar
+python3 -m pip install websocket-client==1.9.2  # in a virtual environment
+python3 bench/viewport.py
+python3 bench/fleet.py --mode fields --count 100 --rounds 5
+python3 bench/fleet.py --mode manual --count 100 --rounds 5
+python3 bench/fleet.py --mode shop --count 100 --viewers 100 --rounds 5
+python3 bench/fleet.py --count 4 --seconds 3600 --interval 1
+```
+
+The fleet uses one worker process per session and eight parallel commands.
+Viewer tests connect WebSocket clients to distinct sessions and measure the
+initial tree and subsequent updates. Use `--strict` to fail on the first
+handshake timeout. Otherwise one timeout before opening may be retried.
+A click or field edit is never retried. CPU and memory sampling uses Unix
+`ps`. Start small. Check process, file descriptor and memory limits before
+raising the count. The macOS memory pressure check can stop a run early.
+Inspect `opened` and `metrics.active` in the output.
+
+For the React fixture, install React and react-dom 19.2.7 and esbuild in an
+isolated directory. Set `NODE_PATH` to its absolute node_modules directory.
+
+```bash
+fixture=$(mktemp -d)
+"$NODE_PATH/.bin/esbuild" bench/react-fixture.jsx --bundle --platform=browser --minify --outfile="$fixture/react.js"
+python3 bench/fleet.py --mode react --count 100 --rounds 5 --react-bundle "$fixture/react.js"
+python3 bench/fleet.py --mode mixed --count 500 --rounds 5 --react-bundle "$fixture/react.js"
+python3 bench/fleet.py --mode mixed --count 1000 --rounds 5 --react-bundle "$fixture/react.js"
+```
+
+### Engine adapters
+
+`compare.py internet` opens public sites listed in the script. It does not call
+a model. It records HTTP status, navigation time, snapshot bytes, the first
+20,000 characters' count, marker matches and a process-tree RSS sample.
+The text itself is discarded. Use `--engines mar` to run with MAR alone.
+Add `--mar-scripts none` to launch MAR with `--no-js` or `--mar-scripts inline`
+for `--no-external-scripts`. The default uses all supported scripts.
+
+Chromium needs Node.js, playwright-core 1.61 and `MAR_CHROMIUM` pointing to
+a compatible chrome-headless-shell executable (build 1248 in the report).
+Set `NODE_PATH` to the directory containing playwright-core. BrowserD also
+needs its own sources and dependencies. To build the test adapter from a
+trusted local checkout, set `BROWSERD_DIR` to the BrowserD package root.
+
+```bash
+export NODE_PATH="$BROWSERD_DIR/node_modules"
+export MAR_BROWSERD="$(mktemp -d)/browserd.cjs"
+"$NODE_PATH/.bin/esbuild" "$BROWSERD_DIR/src/main.ts" --bundle --platform=node --format=cjs --target=node24 \
+  --external:playwright-core --external:bufferutil --external:utf-8-validate --loader:.html=text --outfile="$MAR_BROWSERD"
+python3 bench/compare.py internet > public.jsonl
+```
+
+The adapter rewrites the executable, workspace and profile paths in a
+temporary copy of the bundle and enables Chromium sandboxing. It checks
+the expected bundle format. Use a disposable environment for public pages.
+
+### LadCraft dev
+
+Only the following commands contact the dev inference endpoint. They can
+consume model credits. Supply a short-lived `MAR_EVAL_TOKEN` through the
+environment and set `MODEL_ID` to a model available to the caller. The
+model receives synthetic tasks and tool results from the local test server.
+Never pass a production credential. The script fixes the destination to
+the LadCraft dev host. `ladcraft.py` discovers the actual MCP schema while
+`compare.py agent` gives all engines the same five operations.
+
+```bash
+python3 bench/ladcraft.py --model-id "$MODEL_ID"
+python3 bench/compare.py agent --model-id "$MODEL_ID" --engines mar chromium browserd > round1.jsonl
+python3 bench/compare.py agent --model-id "$MODEL_ID" --engines browserd mar chromium > round2.jsonl
+python3 bench/compare.py agent --model-id "$MODEL_ID" --engines chromium browserd mar > round3.jsonl
+```
