@@ -49,6 +49,21 @@
     button:disabled {
       opacity: 0.5;
     }
+    #hint {
+      position: fixed;
+      z-index: 1;
+      top: 72px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: 90%;
+      padding: 12px 18px;
+      border-radius: 10px;
+      background: #203044;
+      color: white;
+      box-shadow: 0 4px 24px #0005;
+      pointer-events: none;
+    }
     #take {
       background: #75e6b9;
       color: #10271f;
@@ -114,6 +129,7 @@
       <strong>MAR</strong><small>LIVE VIEW</small><span id="status">Подключение…</span
       ><button hidden id="pause">Пауза</button><button hidden id="take">Взять управление</button>
     </header>
+    <div id="hint" role="status" hidden></div>
     <nav id="tabs"></nav>
     <form hidden id="navigation">
       <input id="address" type="url" required placeholder="https://" /><button>Открыть</button>
@@ -384,19 +400,31 @@
             fill: 'none',
           });
       }
+      let accessHint = 'Подключение к браузеру…';
+      let hintTimer;
+      function showHint(text) {
+        clearTimeout(hintTimer);
+        $('hint').textContent = text;
+        $('hint').hidden = false;
+        hintTimer = setTimeout(() => ($('hint').hidden = true), 4000);
+      }
       doc.addEventListener('submit', (e) => e.preventDefault(), true);
       doc.addEventListener('beforeinput', (e) => e.preventDefault(), true);
       doc.addEventListener(
         'click',
         (e) => {
           e.preventDefault();
-          if (!owns || paused) return;
+          if (!owns || paused) return showHint(accessHint);
           const target =
             e.target.closest(
               'button[data-mar-ref], a[data-mar-ref], input[data-mar-ref], select[data-mar-ref], textarea[data-mar-ref], [role="button"][data-mar-ref]',
             ) || e.target.closest('[data-mar-ref]');
           const row = target && descriptions.get(ids.get(target));
-          if (!row?.ref) return;
+          if (!row?.ref) {
+            if (e.target.closest('button, a, input, select, textarea, [role="button"]'))
+              showHint('Элемент недоступен для управления в MAR');
+            return;
+          }
           const ref = row.ref;
           if (
             ['input', 'textarea', 'select'].includes(row.tag) &&
@@ -449,7 +477,7 @@
         }
         if (msg.error) $('notice').textContent = msg.error;
         if ('owns' in msg) {
-          const changed = owns !== msg.owns;
+          const changed = owns !== msg.owns || paused !== msg.paused;
           owns = msg.owns;
           paused = msg.paused;
           if (changed) showTabs();
@@ -460,7 +488,17 @@
               : msg.human
                 ? 'Управляет пользователь'
                 : 'Управляет агент';
+          if (!msg.canControl) $('status').textContent += ' · Только просмотр';
+          accessHint = !msg.canControl
+            ? 'Только просмотр. Для кликов нужна ссылка с правом управления.'
+            : owns && paused
+              ? 'Браузер на паузе. Нажмите «Продолжить».'
+              : msg.human && !owns
+                ? 'Управление уже открыто в другом окне.'
+                : 'Сначала нажмите «Взять управление», затем повторите клик.';
+          if (changed) $('hint').hidden = true;
           $('take').hidden = !msg.canControl;
+          $('take').disabled = msg.human && !owns;
           $('take').textContent = owns ? 'Вернуть агенту' : 'Взять управление';
           $('pause').hidden = !owns;
           $('pause').textContent = paused ? 'Продолжить' : 'Пауза';
