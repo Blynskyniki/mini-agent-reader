@@ -62,7 +62,9 @@
       flex: 1;
       min-width: 0;
     }
-    canvas {
+    iframe {
+      border: 0;
+      height: clamp(420px, calc(100dvh - 200px), 960px);
       width: 100%;
       display: block;
       background: white;
@@ -116,10 +118,14 @@
     <form hidden id="navigation">
       <input id="address" type="url" required placeholder="https://" /><button>Открыть</button>
     </form>
-    <canvas tabindex="0" width="1280" height="800"></canvas>
-    <footer>
-      Схематический вид страницы · 1280 × 800 · Нажмите на поле для ввода текста <span id="notice"></span>
-    </footer>
+    <iframe
+      id="surface"
+      title="Страница MAR"
+      sandbox="allow-same-origin"
+      referrerpolicy="no-referrer"
+      srcdoc="&lt;!doctype html>&lt;meta http-equiv=&quot;Content-Security-Policy&quot; content=&quot;default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'&quot;>&lt;body>"
+    ></iframe>
+    <footer>Клиентский рендер · DOM и стили из MAR <span id="notice"></span></footer>
     <dialog id="edit">
       <form id="editForm">
         <input id="entry" autocomplete="off" aria-label="Значение поля" /><button>Ввести</button
@@ -128,191 +134,362 @@
     </dialog>
   </main>
   <script>
-    const $ = (id) => document.getElementById(id),
-      canvas = document.querySelector('canvas'),
-      ctx = canvas.getContext('2d');
-    const [id, token] = location.hash.slice(1).split('/');
-    const ws = new WebSocket(
-      (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/live/' + id,
-      'mar.' + token,
-    );
-    let nodes = [],
-      meta = {},
-      owns = false,
-      paused = false,
-      timer,
-      busy = false,
-      editing,
-      queued;
-    function showTabs() {
-      $('tabs').replaceChildren(
-        ...(meta.tabs || []).map((t) => {
-          const button = document.createElement('button');
-          button.textContent = t.title || t.origin;
-          button.title = t.origin;
-          button.disabled = !owns;
-          if (t.id === meta.active) button.className = 'current';
-          button.onclick = () => send({ op: 'switch', tab: t.id });
-          return button;
-        }),
+    window.addEventListener('load', () => {
+      const $ = (id) => document.getElementById(id);
+      const [id, token] = location.hash.slice(1).split('/');
+      const ws = new WebSocket(
+        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/live/' + id,
+        'mar.' + token,
       );
-    }
-    $('cancel').onclick = () => $('edit').close();
-    $('editForm').onsubmit = (e) => {
-      e.preventDefault();
-      if (editing) act({ ...editing, value: $('entry').value });
-      $('edit').close();
-    };
-    $('edit').onclose = () => {
-      $('entry').value = '';
-      editing = null;
-    };
-    function send(cmd) {
-      if (ws.readyState !== 1) return;
-      if (busy) {
-        if (cmd.op !== 'poll') {
-          if (queued) {
-            $('notice').textContent = 'Дождитесь ответа страницы';
-            return;
+      let meta = {},
+        owns = false,
+        paused = false,
+        timer,
+        busy = false,
+        editing,
+        queued;
+      function showTabs() {
+        $('tabs').replaceChildren(
+          ...(meta.tabs || []).map((t) => {
+            const button = document.createElement('button');
+            button.textContent = t.title || t.origin;
+            button.title = t.origin;
+            button.disabled = !owns;
+            if (t.id === meta.active) button.className = 'current';
+            button.onclick = () => send({ op: 'switch', tab: t.id });
+            return button;
+          }),
+        );
+      }
+      $('cancel').onclick = () => $('edit').close();
+      $('editForm').onsubmit = (e) => {
+        e.preventDefault();
+        if (editing) act({ ...editing, value: $('entry').value });
+        $('edit').close();
+      };
+      $('edit').onclose = () => {
+        $('entry').value = '';
+        editing = null;
+      };
+      function send(cmd) {
+        if (ws.readyState !== 1) return;
+        if (busy) {
+          if (cmd.op !== 'poll') {
+            if (queued) {
+              $('notice').textContent = 'Дождитесь ответа страницы';
+              return;
+            }
+            queued = cmd;
           }
-          queued = cmd;
+          return;
         }
-        return;
+        busy = true;
+        clearTimeout(timer);
+        ws.send(JSON.stringify(cmd));
       }
-      busy = true;
-      clearTimeout(timer);
-      ws.send(JSON.stringify(cmd));
-    }
-    function draw() {
-      ctx.fillStyle = 'white';
-      ctx.fillRect(0, 0, 1280, 800);
-      for (const n of nodes) {
-        let { x, y, w, h, tag, text, bg, fg } = n;
-        const control = ['button', 'input', 'textarea', 'select'].includes(tag);
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(x, y, w, h);
-        ctx.clip();
-        if (bg || control) {
-          ctx.fillStyle = control ? '#e7f0ff' : 'transparent';
-          if (bg) ctx.fillStyle = bg;
-          ctx.fillRect(x, y, w, h);
+      const surface = $('surface');
+      const doc = surface.contentDocument;
+      const elements = new Map(),
+        descriptions = new Map(),
+        ids = new WeakMap();
+      let resources = new Map(),
+        requests = new AbortController(),
+        lastScroll,
+        highlight;
+      // Keep references to the original document nodes. A site cannot replace
+      // the sandbox policy, the host toolbar, or the iframe event handlers.
+      const head = doc.head,
+        body = doc.body,
+        root = doc.documentElement;
+      const policy = head.querySelector('meta');
+      const assetsWaiting = new WeakMap();
+      const images = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const el = entry.target;
+            images.unobserve(el);
+            const row = assetsWaiting.get(el);
+            if (row)
+              resource(row.image).then((src) => {
+                if (src && descriptions.get(ids.get(el)) === row) el.src = src;
+              });
+          }
+        },
+        { root: doc, rootMargin: '320px' },
+      );
+      function resource(index) {
+        if (!Number.isInteger(index)) return Promise.resolve('');
+        if (!resources.has(index)) {
+          const signal = requests.signal;
+          const path = '/asset/' + id + '/' + meta.prefix + '/' + index;
+          const pending = fetch(path, {
+            signal,
+            headers: { Authorization: 'Bearer ' + token },
+            redirect: 'error',
+            credentials: 'omit',
+          })
+            .then(async (response) => {
+              if (!response.ok) return '';
+              const mime = response.headers.get('X-Mar-Type');
+              if (mime === 'text/css') return response.text();
+              if (!/^(image|font)\//.test(mime)) return '';
+              const blob = new Blob([await response.arrayBuffer()], { type: mime });
+              return new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => resolve('');
+                reader.readAsDataURL(blob);
+              });
+            })
+            .catch(() => '');
+          resources.set(index, pending);
         }
-        if (control) {
-          ctx.strokeStyle = '#71859c';
-          ctx.strokeRect(x, y, w, h);
+        return resources.get(index);
+      }
+      async function applyCSS(el, row, inline) {
+        const current = () => descriptions.get(ids.get(el)) === row;
+        let css = inline ? row.attrs.style : (row.css ?? (await resource(row.sheet)));
+        if (!current()) return;
+        const install = (value) => {
+          if (!current()) return;
+          if (inline) el.setAttribute('style', value);
+          else el.textContent = value;
+        };
+        const pattern = /url\(mar-resource-(\d+)\)/g;
+        install(css.replace(pattern, 'none'));
+        const refs = [...new Set(Array.from(css.matchAll(pattern), (m) => Number(m[1])))];
+        if (!refs.length) return;
+        const data = new Map(await Promise.all(refs.map(async (i) => [i, await resource(i)])));
+        install(
+          css.replace(pattern, (_, i) =>
+            data.get(+i)?.startsWith('data:') ? 'url("' + data.get(+i) + '")' : 'none',
+          ),
+        );
+      }
+      function clear() {
+        requests.abort();
+        requests = new AbortController();
+        resources.clear();
+        images.disconnect();
+        elements.clear();
+        descriptions.clear();
+        lastScroll = undefined;
+        highlight = null;
+        head.replaceChildren(policy);
+        body.replaceChildren();
+        for (const el of [root, body, head])
+          for (const a of Array.from(el.attributes)) el.removeAttribute(a.name);
+        surface.contentWindow.scrollTo(0, 0);
+      }
+      function update(key, row) {
+        let el = elements.get(key);
+        if (!el) {
+          if (row.text != null) el = doc.createTextNode('');
+          else if (row.tag === 'html') el = root;
+          else if (row.tag === 'head') el = head;
+          else if (row.tag === 'body') el = body;
+          else if (row.svg) {
+            const names = {
+              lineargradient: 'linearGradient',
+              radialgradient: 'radialGradient',
+              clippath: 'clipPath',
+            };
+            el = doc.createElementNS('http://www.w3.org/2000/svg', names[row.tag] || row.tag);
+          } else el = doc.createElement(row.tag);
+          elements.set(key, el);
+          ids.set(el, key);
         }
-        ctx.font = tag === 'h1' ? 'bold 30px system-ui' : '16px system-ui';
-        ctx.textBaseline = 'top';
-        ctx.fillStyle = '#192940';
-        if (fg) ctx.fillStyle = fg;
-        ctx.fillText(text, x + 4, y + 4, Math.max(1, w - 8));
-        ctx.restore();
+        descriptions.set(key, row);
+        if (row.text != null) {
+          el.data = row.text;
+          return;
+        }
+        for (const attr of Array.from(el.attributes)) el.removeAttribute(attr.name);
+        for (const [name, value] of Object.entries(row.attrs)) {
+          if (name === 'style') applyCSS(el, row, true);
+          else el.setAttribute(name, value);
+        }
+        if (row.tag === 'style') applyCSS(el, row, false);
+        if (row.tag === 'img' && row.image != null) {
+          assetsWaiting.set(el, row);
+          images.observe(el);
+        }
+        if (row.tag === 'input') {
+          el.type = [
+            'checkbox',
+            'radio',
+            'password',
+            'button',
+            'submit',
+            'email',
+            'search',
+            'number',
+            'tel',
+            'url',
+          ].includes(row.type)
+            ? row.type
+            : 'text';
+          el.checked = !!row.checked;
+        }
+        if (row.tag === 'a') el.setAttribute('href', '#');
+        if (row.tag === 'input' || row.tag === 'textarea') {
+          el.autocomplete = 'off';
+          el.readOnly = true;
+        }
+        if (['input', 'textarea', 'option'].includes(row.tag)) el.value = row.value ?? '';
+        if (row.ref) el.dataset.marRef = row.ref;
       }
-      const n = nodes.find((n) => meta.prefix + n.id === meta.cursor);
-      if (n) {
-        ctx.strokeStyle = '#0568eb';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(n.x, n.y, n.w, n.h);
-        ctx.beginPath();
-        ctx.arc(n.x + n.w - 6, n.y + 6, 5, 0, Math.PI * 2);
-        ctx.fillStyle = '#0568eb';
-        ctx.fill();
+      function reconcile(key, row) {
+        if (!row.children) return;
+        const parent = elements.get(key);
+        let next = parent === head ? policy.nextSibling : parent.firstChild;
+        for (const child of row.children) {
+          const el = elements.get(child);
+          if (!el) continue;
+          if (next !== el) parent.insertBefore(el, next);
+          next = el.nextSibling;
+        }
+        while (next) {
+          const old = next;
+          next = next.nextSibling;
+          old.remove();
+        }
       }
-    }
-    ws.onopen = () => send({ op: 'poll' });
-    ws.onclose = () => {
-      nodes = [];
-      meta = {};
-      draw();
-      showTabs();
-      $('take').hidden = true;
-      $('pause').hidden = true;
-      $('navigation').style.display = 'none';
-      $('status').textContent = 'Соединение закрыто';
-    };
-    ws.onmessage = (event) => {
-      busy = false;
-      const msg = JSON.parse(event.data);
-      if (msg.expired) {
-        ws.close();
-        return;
+      function draw(msg) {
+        if (msg.reset || !meta.root) clear();
+        for (const key of msg.removed) {
+          const el = elements.get(key);
+          if (el && ![root, head, body].includes(el)) {
+            if (el.localName === 'img') images.unobserve(el);
+            el.remove();
+          }
+          elements.delete(key);
+          descriptions.delete(key);
+        }
+        const changed = Object.entries(msg.patch);
+        for (const [key, row] of changed) update(key, row);
+        for (const [key, row] of changed) reconcile(key, row);
+        for (const [key, row] of changed)
+          if (row.tag === 'select' && row.value != null) elements.get(key).value = row.value;
+        if (lastScroll !== meta.scroll) {
+          lastScroll = meta.scroll;
+          surface.contentWindow.scrollTo(0, Number(meta.scroll) || 0);
+        }
+        if (highlight) highlight.cancel();
+        const focused = meta.cursor && elements.get(meta.cursor.slice(meta.prefix.length));
+        if (focused)
+          highlight = focused.animate([{ outline: '3px solid #1972ff', outlineOffset: '2px' }], {
+            duration: 1200,
+            fill: 'none',
+          });
       }
-      if (msg.error) $('notice').textContent = msg.error;
-      if ('owns' in msg) {
-        const changed = owns !== msg.owns;
-        owns = msg.owns;
-        paused = msg.paused;
-        if (changed) showTabs();
-        $('status').textContent = paused
-          ? 'Пауза'
-          : owns
-            ? 'Вы управляете'
-            : msg.human
-              ? 'Управляет пользователь'
-              : 'Управляет агент';
-        $('take').hidden = !msg.canControl;
-        $('take').textContent = owns ? 'Вернуть агенту' : 'Взять управление';
-        $('pause').hidden = !owns;
-        $('pause').textContent = paused ? 'Продолжить' : 'Пауза';
-        $('navigation').style.display = owns ? 'flex' : 'none';
-      }
-      if (msg.patch) {
-        meta = msg.meta;
+      doc.addEventListener('submit', (e) => e.preventDefault(), true);
+      doc.addEventListener('beforeinput', (e) => e.preventDefault(), true);
+      doc.addEventListener(
+        'click',
+        (e) => {
+          e.preventDefault();
+          if (!owns || paused) return;
+          const target =
+            e.target.closest(
+              'button[data-mar-ref], a[data-mar-ref], input[data-mar-ref], select[data-mar-ref], textarea[data-mar-ref], [role="button"][data-mar-ref]',
+            ) || e.target.closest('[data-mar-ref]');
+          const row = target && descriptions.get(ids.get(target));
+          if (!row?.ref) return;
+          const ref = row.ref;
+          if (
+            ['input', 'textarea', 'select'].includes(row.tag) &&
+            !['checkbox', 'radio', 'submit', 'button'].includes(row.type)
+          ) {
+            editing = { type: row.tag === 'select' ? 'select' : 'fill', ref };
+            $('entry').type = row.type === 'password' ? 'password' : 'text';
+            $('edit').showModal();
+            $('entry').focus();
+          } else act({ type: 'click', ref });
+        },
+        true,
+      );
+      doc.addEventListener(
+        'keydown',
+        (e) => {
+          if (['Enter', 'Escape', 'Backspace'].includes(e.key)) {
+            e.preventDefault();
+            act({ type: 'press', key: e.key });
+          }
+        },
+        true,
+      );
+      doc.addEventListener(
+        'wheel',
+        (e) => {
+          if (owns && !paused) {
+            e.preventDefault();
+            act({ type: 'scroll', dy: Math.round(e.deltaY) });
+          }
+        },
+        { passive: false },
+      );
+      ws.onopen = () => send({ op: 'poll' });
+      ws.onclose = () => {
+        clear();
+        meta = {};
         showTabs();
-        $('notice').textContent = meta.notice || 'Последняя команда · ' + (meta.action || '—');
-        nodes.length = msg.count;
-        for (const [i, n] of msg.patch) nodes[i] = n;
-        draw();
-      }
-      if (queued) {
-        const next = queued;
-        queued = null;
-        send(next);
-        return;
-      }
-      timer = setTimeout(() => send({ op: 'poll' }), document.hidden ? 3000 : owns ? 100 : 350);
-    };
-    $('take').onclick = () => send({ op: owns ? 'release' : 'take' });
-    $('pause').onclick = () => send({ op: paused ? 'resume' : 'pause' });
-    $('navigation').onsubmit = (e) => {
-      e.preventDefault();
-      send({ op: 'open', url: $('address').value });
-    };
-    function act(action) {
-      if (owns && !paused) send({ op: 'act', revision: meta.revision, actions: [action] });
-    }
-    canvas.onclick = (e) => {
-      if (!owns) return;
-      const x = (e.offsetX * 1280) / canvas.clientWidth,
-        y = (e.offsetY * 800) / canvas.clientHeight;
-      const n = nodes
-        .slice()
-        .reverse()
-        .find((n) => x >= n.x && x < n.x + n.w && y >= n.y && y < n.y + n.h && n.action);
-      if (!n) return;
-      const ref = meta.prefix + n.id;
-      if (
-        ['input', 'textarea', 'select'].includes(n.tag) &&
-        !['checkbox', 'radio', 'submit', 'button'].includes(n.type)
-      ) {
-        editing = { type: n.tag === 'select' ? 'select' : 'fill', ref };
-        $('entry').type = n.type === 'password' ? 'password' : 'text';
-        $('edit').showModal();
-        $('entry').focus();
-      } else act({ type: 'click', ref });
-    };
-    canvas.onwheel = (e) => {
-      if (owns) {
+        $('take').hidden = true;
+        $('pause').hidden = true;
+        $('navigation').style.display = 'none';
+        $('status').textContent = 'Соединение закрыто';
+      };
+      ws.onmessage = (event) => {
+        busy = false;
+        const msg = JSON.parse(event.data);
+        if (msg.expired) {
+          ws.close();
+          return;
+        }
+        if (msg.error) $('notice').textContent = msg.error;
+        if ('owns' in msg) {
+          const changed = owns !== msg.owns;
+          owns = msg.owns;
+          paused = msg.paused;
+          if (changed) showTabs();
+          $('status').textContent = paused
+            ? 'Пауза'
+            : owns
+              ? 'Вы управляете'
+              : msg.human
+                ? 'Управляет пользователь'
+                : 'Управляет агент';
+          $('take').hidden = !msg.canControl;
+          $('take').textContent = owns ? 'Вернуть агенту' : 'Взять управление';
+          $('pause').hidden = !owns;
+          $('pause').textContent = paused ? 'Продолжить' : 'Пауза';
+          $('navigation').style.display = owns ? 'flex' : 'none';
+        }
+        if (msg.patch) {
+          meta = msg.meta;
+          showTabs();
+          $('notice').textContent = meta.notice || 'Последняя команда · ' + (meta.action || '—');
+          draw(msg);
+          if (meta.limited) $('notice').textContent = 'Страница показана частично';
+        }
+        if (queued) {
+          const next = queued;
+          queued = null;
+          send(next);
+          return;
+        }
+        timer = setTimeout(() => send({ op: 'poll' }), document.hidden ? 3000 : owns ? 100 : 350);
+      };
+      $('take').onclick = () => send({ op: owns ? 'release' : 'take' });
+      $('pause').onclick = () => send({ op: paused ? 'resume' : 'pause' });
+      $('navigation').onsubmit = (e) => {
         e.preventDefault();
-        act({ type: 'scroll', dy: e.deltaY });
+        send({ op: 'open', url: $('address').value });
+      };
+      function act(action) {
+        if (owns && !paused) send({ op: 'act', revision: meta.revision, actions: [action] });
       }
-    };
-    canvas.onkeydown = (e) => {
-      if (owns && ['Enter', 'Backspace', 'Escape'].includes(e.key)) {
-        e.preventDefault();
-        act({ type: 'press', key: e.key });
-      }
-    };
+    });
   </script>
 </html>

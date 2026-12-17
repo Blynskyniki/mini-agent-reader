@@ -9,8 +9,8 @@
 MAR turns pages into Markdown and lets agents operate live tabs with Rust,
 HTML5ever and QuickJS. `mar stream` sends provisional text as HTML arrives.
 The MCP `browser` tool retains state and returns changes after actions.
-`mar cloud` provides supervised sessions with an approximate live view and
-manual takeover.
+`mar cloud` provides supervised sessions with client-side DOM rendering,
+same-origin styles and images, and manual takeover.
 
 [Setup and examples](CLOUD.md) · [Session measurements](bench/2026-12-18.md)
 

@@ -15,7 +15,7 @@ pub fn html(req: Request) {
     let _=req.respond(Response::from_string(include_str!("view.html"))
         .with_header(Header::from_bytes("Content-Type","text/html; charset=utf-8").unwrap())
         .with_header(Header::from_bytes("Referrer-Policy","no-referrer").unwrap())
-        .with_header(Header::from_bytes("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'").unwrap()));
+        .with_header(Header::from_bytes("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; frame-src 'self'; img-src data:; font-src data:; frame-ancestors 'none'").unwrap()));
 }
 
 fn color<'a>(v: &'a Value, default: &'a str) -> &'a str {
@@ -128,7 +128,7 @@ pub fn upgrade(req: Request, lease: Lease) {
             .max_message_size(Some(65536))
             .max_frame_size(Some(65536));
         let mut ws = WebSocket::from_raw_socket(io, Role::Server, Some(config));
-        let mut previous = Value::Null;
+        let mut previous = std::sync::Arc::new(Value::Null);
         let mut owns = false;
         while let Ok(message) = ws.read() {
             if message.is_close() {
@@ -160,7 +160,7 @@ fn respond(
     control: bool,
     owns: &mut bool,
     cmd: &Value,
-    previous: &mut Value,
+    previous: &mut std::sync::Arc<Value>,
 ) -> Result<Value> {
     let mut slot = lease.lock().unwrap();
     if slot.worker.is_none() {
@@ -193,24 +193,57 @@ fn respond(
     let mut answer =
         json!({"canControl":control,"owns":owns,"human":slot.human,"paused":slot.paused});
     if previous["sequence"] != slot.sequence {
-        let mut frame = slot.frame()?;
-        if frame.get("error").is_some() {
-            return Ok(frame);
-        }
-        let nodes = frame["nodes"].take();
-        let old = previous["nodes"].as_array();
-        let list = nodes
-            .as_array()
-            .ok_or_else(|| anyhow::anyhow!("invalid frame"))?;
-        let changes: Vec<_> = list
-            .iter()
-            .enumerate()
-            .filter(|(i, n)| old.and_then(|v| v.get(*i)) != Some(*n))
-            .collect();
-        answer["patch"] = json!(changes);
-        answer["count"] = json!(list.len());
-        answer["meta"] = frame;
-        *previous = json!({"nodes":nodes,"sequence":slot.sequence});
+        let frame = slot.mirror()?;
+        drop(slot);
+        append_patch(&mut answer, previous, &frame)?;
+        *previous = frame;
     }
     Ok(answer)
+}
+
+fn append_patch(answer: &mut Value, previous: &Value, frame: &Value) -> Result<()> {
+    let tree = frame["tree"]
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("missing tree"))?;
+    let reset = previous["prefix"] != frame["prefix"];
+    let mut patch = serde_json::Map::new();
+    for (key, node) in tree {
+        if reset || previous["tree"][key] != *node {
+            patch.insert(key.clone(), node.clone());
+        }
+    }
+    let removed: Vec<_> = previous["tree"]
+        .as_object()
+        .into_iter()
+        .flat_map(|t| t.keys())
+        .filter(|k| !reset && !tree.contains_key(*k))
+        .collect();
+    answer["removed"] = json!(removed);
+    answer["patch"] = Value::Object(patch);
+    answer["reset"] = json!(reset);
+    for (key, v) in frame.as_object().unwrap() {
+        if key != "tree" {
+            answer["meta"][key] = v.clone();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_changed_nodes_are_sent_until_navigation() {
+        let old = json!({"prefix":"a","tree":{"e1":1,"e2":2,"e3":3}});
+        let mut next = json!({"prefix":"a","tree":{"e1":1,"e2":4}});
+        let mut reply = json!({});
+        append_patch(&mut reply, &old, &next).unwrap();
+        assert_eq!(reply["patch"], json!({"e2":4}));
+        assert_eq!(reply["removed"], json!(["e3"]));
+        next["prefix"] = json!("b");
+        append_patch(&mut reply, &old, &next).unwrap();
+        assert_eq!(reply["patch"], next["tree"]);
+        assert_eq!(reply["reset"], true);
+        assert!(reply["meta"].get("tree").is_none());
+    }
 }

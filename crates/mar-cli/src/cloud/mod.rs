@@ -1,3 +1,4 @@
+mod assets;
 pub mod remote;
 mod view;
 pub(crate) mod worker;
@@ -27,9 +28,12 @@ struct Slot {
     last: Instant,
     sequence: u64,
     frame: Option<Value>,
+    mirror: std::sync::Weak<Value>,
+    assets: Option<Arc<assets::Assets>>,
     timeout: Duration,
 }
 struct Pool {
+    config: ClientConfig,
     leases: Mutex<HashMap<String, Lease>>,
     spare: Mutex<Vec<Worker>>,
     starting: std::sync::atomic::AtomicUsize,
@@ -81,6 +85,8 @@ impl Pool {
                 viewer,
                 control,
                 frame: None,
+                mirror: Default::default(),
+                assets: None,
                 timeout: self.timeout,
             })),
         );
@@ -124,6 +130,8 @@ impl Slot {
         if let Err(error) = result {
             self.worker.take();
             self.frame = None;
+            self.mirror = Default::default();
+            self.assets = None;
             self.sequence += 1;
             self.worker = Some(Worker::spawn()?);
             self.restarts.fetch_add(1, Ordering::Relaxed);
@@ -147,10 +155,42 @@ impl Slot {
                 ensure!(!self.paused, "session paused");
                 self.sequence += 1;
                 self.frame = None;
-                self.run(cmd)
+                self.mirror = Default::default();
+                let is_action = cmd["op"] == "act";
+                let result = self.run(cmd)?;
+                if result["navigated"] == true || (!is_action && result.get("error").is_none()) {
+                    self.assets = None;
+                }
+                Ok(result)
             }
             _ => self.run(cmd),
         }
+    }
+
+    fn mirror(&mut self) -> Result<Arc<Value>> {
+        if let Some(view) = self.mirror.upgrade() {
+            return Ok(view);
+        }
+        let mut view = self.run(json!({"op":"mirror"}))?;
+        if let (Some(base), Some(prefix)) = (view["base"].take().as_str(), view["prefix"].as_str())
+        {
+            if self.assets.as_ref().is_none_or(|a| a.prefix != prefix) {
+                self.assets = Some(Arc::new(assets::Assets::new(
+                    url::Url::parse(base)?,
+                    prefix.to_owned(),
+                )));
+            }
+            if let Some(assets) = &self.assets {
+                assets.prepare(&mut view["tree"]);
+            }
+        } else {
+            self.assets = None;
+            view = json!({"tree":{},"notice":view["error"]});
+        }
+        view["sequence"] = json!(self.sequence);
+        let view = Arc::new(view);
+        self.mirror = Arc::downgrade(&view);
+        Ok(view)
     }
 
     fn frame(&mut self) -> Result<Value> {
@@ -194,6 +234,13 @@ fn route(mut req: Request, pool: &Pool, authorization: &str) {
         return;
     }
     let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+    if let ["asset", id, prefix, index] = parts.as_slice()
+        && method == "GET"
+    {
+        let session = pool.leases.lock().unwrap().get(*id).cloned();
+        assets::serve(req, session, prefix, index, &pool.config);
+        return;
+    }
     if let ["live", id] = parts.as_slice()
         && method == "GET"
     {
@@ -304,6 +351,7 @@ pub fn serve(
     );
     let server = Arc::new(Server::http(&bind).map_err(|e| anyhow::anyhow!("{e}"))?);
     let pool = Arc::new(Pool {
+        config,
         leases: Default::default(),
         starting: Default::default(),
         spare: Mutex::new(vec![Worker::spawn()?]),

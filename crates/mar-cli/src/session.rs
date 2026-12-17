@@ -137,7 +137,7 @@ impl Session {
             "find" => {
                 param(cmd, "query")?;
             }
-            "snapshot" | "extract" | "act" | "frame" => {}
+            "snapshot" | "extract" | "act" | "frame" | "mirror" => {}
             _ => bail!("unknown operation"),
         }
         let id = self.active;
@@ -146,8 +146,20 @@ impl Session {
         if op == "extract" {
             return tab.extract(cmd);
         }
-        if op == "frame" {
-            let mut frame = tab.frame()?;
+        if matches!(op, "frame" | "mirror") {
+            let mut frame = if op == "mirror" {
+                let mut view =
+                    crate::mirror::tree(&tab.page.document().borrow(), &tab.rows, &tab.prefix);
+                view["base"] = json!(tab.url.as_str());
+                view["prefix"] = json!(tab.prefix);
+                view["cursor"] = json!(tab.cursor);
+                view["revision"] = json!(tab.revision);
+                view["action"] = json!(tab.action);
+                view["scroll"] = eval(&mut tab.page, "scrollY")?;
+                view
+            } else {
+                tab.frame()?
+            };
             frame["active"] = json!(id);
             frame["tabs"]=json!(self.tabs.iter().map(|(id,t)|json!({"id":id,"title":t.title,"origin":t.url.origin().ascii_serialization()})).collect::<Vec<_>>());
             return Ok(frame);

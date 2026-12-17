@@ -2,6 +2,7 @@
 
 mod cloud;
 mod mcp;
+mod mirror;
 mod pipeline;
 mod server;
 mod session;
