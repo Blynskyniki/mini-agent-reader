@@ -32,6 +32,49 @@ pub struct Asset {
     pub url: Url,
     pub content_type: String,
     pub bytes: Vec<u8>,
+    pub expires: Option<Instant>,
+}
+
+// Fail closed for personalized, ambiguous, or revalidation-dependent responses.
+fn freshness(headers: &ureq::http::HeaderMap) -> Option<Duration> {
+    if [
+        "set-cookie",
+        "vary",
+        "content-range",
+        "www-authenticate",
+        "pragma",
+    ]
+    .iter()
+    .any(|h| headers.contains_key(*h))
+    {
+        return None;
+    }
+    let mut public = false;
+    let mut max_age = None;
+    for value in headers.get_all("cache-control") {
+        for directive in value.to_str().ok()?.split(',') {
+            let directive = directive.trim().to_ascii_lowercase();
+            match directive.as_str() {
+                "public" => public = true,
+                "immutable" | "no-transform" => {}
+                _ if directive.starts_with("max-age=") && max_age.is_none() => {
+                    max_age = Some(directive[8..].parse::<u64>().ok()?);
+                }
+                _ => return None,
+            }
+        }
+    }
+    if !public {
+        return None;
+    }
+    let age = match headers.get("age") {
+        Some(a) => a.to_str().ok()?.parse::<u64>().ok()?,
+        None => 0,
+    };
+    let date = httpdate::parse_http_date(headers.get("date")?.to_str().ok()?).ok()?;
+    let elapsed = date.elapsed().ok()?.as_secs().max(age);
+    let remaining = max_age?.checked_sub(elapsed)?.min(300);
+    (remaining > 0).then(|| Duration::from_secs(remaining))
 }
 
 /// Cross-origin requests never inherit the loopback exception of a local fixture.
@@ -96,6 +139,11 @@ pub fn fetch_public_asset(
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .to_owned();
+        let expires = if response.status().as_u16() == 200 && url.query().is_none() {
+            freshness(response.headers()).map(|ttl| Instant::now() + ttl)
+        } else {
+            None
+        };
         let bytes = response
             .body_mut()
             .with_config()
@@ -103,6 +151,7 @@ pub fn fetch_public_asset(
             .read_to_vec()
             .map_err(|e| e.to_string())?;
         return Ok(Asset {
+            expires,
             url,
             content_type,
             bytes,
@@ -137,5 +186,44 @@ mod tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod freshness_tests {
+    use super::*;
+    use ureq::http::HeaderMap;
+    #[test]
+    fn only_explicitly_public_fresh_representations_are_reused() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            "date",
+            httpdate::fmt_http_date(std::time::SystemTime::now())
+                .parse()
+                .unwrap(),
+        );
+        for v in [
+            "max-age=300",
+            "public",
+            "private, public, max-age=60",
+            "public, no-store, max-age=60",
+            "public, max-age=60, no-cache",
+            "public, max-age=0",
+            "public, max-age=30,max-age=60",
+        ] {
+            h.insert("cache-control", v.parse().unwrap());
+            assert!(freshness(&h).is_none(), "{v}");
+        }
+        h.insert("cache-control", "public, max-age=900".parse().unwrap());
+        assert_eq!(freshness(&h), Some(Duration::from_secs(300)));
+        for name in ["vary", "set-cookie", "pragma", "content-range"] {
+            h.insert(name, "sensitive".parse().unwrap());
+            assert!(freshness(&h).is_none());
+            h.remove(name);
+        }
+        h.insert("age", "890".parse().unwrap());
+        assert_eq!(freshness(&h), Some(Duration::from_secs(10)));
+        h.insert("age", "900".parse().unwrap());
+        assert!(freshness(&h).is_none());
     }
 }

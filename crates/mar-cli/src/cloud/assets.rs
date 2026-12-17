@@ -2,10 +2,7 @@
 //! numbered resource of its current document, never a URL of its choosing.
 use super::{Lease, header, reply};
 use anyhow::{Result, ensure};
-use mar_net::{
-    ClientConfig, HttpClient,
-    assets::{fetch_public_asset, public_asset_url},
-};
+use mar_net::{ClientConfig, HttpClient, assets::public_asset_url};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -128,7 +125,12 @@ impl Assets {
             }
         }
     }
-    fn load(&self, i: usize, config: &ClientConfig) -> Result<(String, Vec<u8>)> {
+    fn load(
+        &self,
+        i: usize,
+        config: &ClientConfig,
+        cache: &super::cache::PublicCache,
+    ) -> Result<(String, Vec<u8>)> {
         let (url, sheet) = self
             .urls
             .lock()
@@ -138,8 +140,12 @@ impl Assets {
             .ok_or_else(|| anyhow::anyhow!("unknown asset"))?;
         const MAX_BYTES: usize = 3 * 1024 * 1024;
         let (url, content_type, bytes) = if url.origin() != self.base.origin() {
-            let asset = fetch_public_asset(url, config, MAX_BYTES).map_err(anyhow::Error::msg)?;
-            (asset.url, asset.content_type, asset.bytes)
+            let asset = cache.get(url, config, MAX_BYTES)?;
+            (
+                asset.url.clone(),
+                asset.content_type.clone(),
+                asset.bytes.clone(),
+            )
         } else {
             let client = self.client.get_or_init(|| {
                 let mut cfg = config.clone();
@@ -186,23 +192,31 @@ impl Assets {
 
 // Slow image origins must not occupy the HTTP command handlers.
 type Job = (Request, Arc<Assets>, usize);
-pub(super) struct Queue(std::sync::mpsc::SyncSender<Job>);
+pub(super) struct Queue(
+    std::sync::mpsc::SyncSender<Job>,
+    Arc<super::cache::PublicCache>,
+);
 impl Queue {
+    pub fn stats(&self) -> Value {
+        self.1.stats()
+    }
     pub fn new(capacity: usize, config: ClientConfig) -> Self {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(128);
         let rx = Arc::new(Mutex::new(rx));
         let config = Arc::new(config);
+        let pool = Arc::new(super::cache::PublicCache::default());
         for _ in 0..capacity.clamp(4, 16) {
+            let cache = pool.clone();
             let (rx, cfg) = (rx.clone(), config.clone());
             std::thread::spawn(move || {
                 loop {
                     let job = rx.lock().unwrap().recv();
                     let Ok((req, assets, index)) = job else { break };
-                    serve(req, &assets, index, &cfg)
+                    serve(req, &assets, index, &cfg, &cache)
                 }
             });
         }
-        Self(tx)
+        Self(tx, pool)
     }
     pub fn enqueue(&self, req: Request, lease: Option<Lease>, prefix: &str, index: &str) {
         let key = header(&req, "Authorization").and_then(|v| v.strip_prefix("Bearer "));
@@ -230,8 +244,14 @@ impl Queue {
     }
 }
 
-fn serve(req: Request, assets: &Assets, i: usize, config: &ClientConfig) {
-    match assets.load(i, config) {
+fn serve(
+    req: Request,
+    assets: &Assets,
+    i: usize,
+    config: &ClientConfig,
+    cache: &super::cache::PublicCache,
+) {
+    match assets.load(i, config, cache) {
         Ok((mime, bytes)) => {
             let _ = req.respond(
                 Response::from_data(bytes)

@@ -30,6 +30,7 @@ struct Tab {
     prefix: String,
     revision: u64,
     rows: Rc<[Value]>,
+    positions: HashMap<String, usize>,
     title: String,
     truncated: bool,
     status: u16,
@@ -56,6 +57,44 @@ fn bounded_rows<'a>(
     (result, false)
 }
 
+/// Short responses are opt-in. The stored index and the viewer always use
+/// the lossless object representation, regardless of the model's choice.
+fn compact_reply(value: &mut Value, include_location: bool) {
+    let Some(reply) = value.as_object_mut() else {
+        return;
+    };
+    if !include_location {
+        for key in ["url", "title", "status"] {
+            reply.remove(key);
+        }
+    }
+    for key in ["elements", "changed"] {
+        let Some(rows) = reply.get_mut(key).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for row in rows {
+            let Some(fields) = row.as_object_mut() else {
+                continue;
+            };
+            let mut item = Vec::with_capacity(4);
+            for name in ["ref", "role", "name"] {
+                item.push(fields.remove(name).unwrap_or_default());
+            }
+            if !fields.is_empty() {
+                item.push(row.take());
+            }
+            *row = Value::Array(item);
+        }
+    }
+    reply.retain(|key, value| {
+        !matches!(
+            (key.as_str(), &*value),
+            ("next", Value::Null) | ("truncated" | "resync", Value::Bool(false))
+        ) && !(key == "last" && value.as_object().is_some_and(|o| o.is_empty()))
+            && !(key == "removed" && value.as_array().is_some_and(|a| a.is_empty()))
+    });
+}
+
 fn param<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
     v[k].as_str()
         .filter(|s| !s.is_empty())
@@ -77,6 +116,25 @@ impl Session {
         })
     }
     pub fn call(
+        &mut self,
+        client: &HttpClient,
+        options: &RenderOptions,
+        cmd: &Value,
+    ) -> Result<Value> {
+        let mut result = self.execute(client, options, cmd)?;
+        if cmd["compact"] == true
+            && matches!(
+                cmd["op"].as_str(),
+                Some("open" | "snapshot" | "find" | "act" | "extract")
+            )
+        {
+            let include_location = cmd["op"] == "open" || result["navigated"] == true;
+            compact_reply(&mut result, include_location);
+        }
+        Ok(result)
+    }
+
+    fn execute(
         &mut self,
         client: &HttpClient,
         options: &RenderOptions,
@@ -148,8 +206,12 @@ impl Session {
         }
         if matches!(op, "frame" | "mirror") {
             let mut frame = if op == "mirror" {
-                let mut view =
-                    crate::mirror::tree(&tab.page.document().borrow(), &tab.rows, &tab.prefix);
+                let mut view = crate::mirror::window_tree(
+                    &tab.page.document().borrow(),
+                    &tab.rows,
+                    &tab.prefix,
+                    cmd["window"].as_u64().unwrap_or(0) as usize,
+                );
                 if tab.truncated {
                     view["notice"] =
                         json!("Достигнут лимит рендера. Часть страницы может отсутствовать.");
@@ -205,7 +267,9 @@ impl Session {
             (1..=MAX_ACTIONS).contains(&actions.len()),
             "expected 1..32 actions"
         );
-        let before = tab.rows.clone();
+        let before = (actions.len() > 1).then(|| tab.rows.clone());
+        let epoch = tab.page.document().epoch();
+        tab.page.document().track_edits();
         let base = tab.revision;
         let mut last = Value::Null;
         for (i, action) in actions.iter().enumerate() {
@@ -223,15 +287,43 @@ impl Session {
             let nav = tab.page.state().borrow_mut().requested_navigation.take();
             if let Some(nav) = nav {
                 self.navigate(client, options, nav, false)?;
-                let mut out = self.tabs[&id].snapshot(id, cmd)?;
+                let mut out = self
+                    .tabs
+                    .get_mut(&id)
+                    .context("tab lost")?
+                    .snapshot(id, cmd)?;
                 out["navigated"] = json!(true);
                 out["completed"] = json!(i + 1);
                 out["remaining"] = json!(actions.len() - i - 1);
                 return Ok(out);
             }
+            if before.is_none() {
+                if let Some(mut delta) = tab.edits(id, base, &last)? {
+                    // A plain edit leaves the DOM and its geometry intact. The
+                    // coordinator can patch the control without requesting a tree.
+                    if cmd["_watching"] == true
+                        && epoch == tab.page.document().epoch()
+                        && matches!(action["type"].as_str(), Some("fill" | "type"))
+                        && delta["resync"] == false
+                    {
+                        delta["_field"] = json!({"prefix":tab.prefix,"cursor":tab.cursor,"action":tab.action,
+                          "revision":tab.revision,"scroll":eval(&mut tab.page,"scrollY")?,"updates":delta["changed"]});
+                    }
+                    return Ok(delta);
+                }
+                let old = tab.rows.clone();
+                tab.refresh()?;
+                return Ok(tab.delta(id, base, &old, 1, last));
+            }
             tab.refresh()?;
         }
-        Ok(tab.delta(id, base, &before, actions.len(), last))
+        Ok(tab.delta(
+            id,
+            base,
+            &before.context("missing initial state for action batch")?,
+            actions.len(),
+            last,
+        ))
     }
 
     fn navigate(
@@ -256,6 +348,7 @@ impl Session {
                 prefix: format!("{}d{}-", self.instance, self.generation),
                 revision: 0,
                 rows: Rc::default(),
+                positions: HashMap::new(),
                 title: String::new(),
                 cursor: None,
                 action: "open".into(),
@@ -340,6 +433,44 @@ impl Tab {
             client.apply_script_cookie(self.url.as_str(), &raw);
         }
     }
+    fn edits(&mut self, id: u64, base: u64, last: &Value) -> Result<Option<Value>> {
+        let Some(ids) = self.page.document().take_edits() else {
+            return Ok(None);
+        };
+        let values = eval(
+            &mut self.page,
+            &format!("__marAgent.edited({})", json!(ids)),
+        )?;
+        let Some(list) = values.as_array() else {
+            return Ok(None);
+        };
+        let mut updates = vec![];
+        for value in list {
+            let key = format!("{}{}", self.prefix, param(value, "ref")?);
+            let Some(&pos) = self.positions.get(&key) else {
+                return Ok(None);
+            };
+            let mut row = value.clone();
+            row["ref"] = json!(key);
+            if let Some(region) = self.rows[pos].get("region") {
+                row["region"] = region.clone();
+            }
+            if row != self.rows[pos] {
+                updates.push((pos, row))
+            }
+        }
+        if !updates.is_empty() {
+            self.revision += 1
+        }
+        let (changed, overflow) = bounded_rows(updates.iter().map(|(_, r)| r), 12, 2048);
+        let result = json!({"ok":true,"tab":id,"base":base,"revision":self.revision,"completed":1,
+            "changed":changed,"removed":[],"resync":overflow,"truncated":self.truncated,"last":last});
+        for (index, row) in updates {
+            Rc::make_mut(&mut self.rows)[index] = row;
+        }
+        Ok(Some(result))
+    }
+
     fn refresh(&mut self) -> Result<()> {
         let mut rows: Vec<Value> =
             serde_json::from_value(eval(&mut self.page, "__marAgent.snapshot()")?)?;
@@ -360,23 +491,46 @@ impl Tab {
             self.revision += 1;
         }
         self.title = title;
+        self.positions = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| Some((row["ref"].as_str()?.to_owned(), i)))
+            .collect();
         self.rows = rows.into();
         Ok(())
     }
-    fn snapshot(&self, id: u64, cmd: &Value) -> Result<Value> {
+    fn snapshot(&mut self, id: u64, cmd: &Value) -> Result<Value> {
         let query = cmd["query"].as_str().unwrap_or("").to_lowercase();
         let limit = cmd["limit"].as_u64().unwrap_or(16).clamp(1, 100) as usize;
         let offset = cmd["offset"].as_u64().unwrap_or(0) as usize;
         let full = cmd["full"] == true || !query.is_empty();
+        let visible = if let Some(refs) = cmd.get("_visible") {
+            Some(serde_json::from_value::<std::collections::HashSet<String>>(
+                refs.clone(),
+            )?)
+        } else if cmd["viewport"] == true {
+            let ids: Vec<String> =
+                serde_json::from_value(eval(&mut self.page, "__marAgent.viewport()")?)?;
+            Some(
+                ids.into_iter()
+                    .map(|id| format!("{}{id}", self.prefix))
+                    .collect::<std::collections::HashSet<_>>(),
+            )
+        } else {
+            None
+        };
         let hits = self
             .rows
             .iter()
             .filter(|r| {
-                (full
-                    || !matches!(
-                        r["role"].as_str(),
-                        Some("text" | "item" | "image" | "label")
-                    ))
+                visible
+                    .as_ref()
+                    .is_none_or(|v| r["ref"].as_str().is_some_and(|id| v.contains(id)))
+                    && (full
+                        || !matches!(
+                            r["role"].as_str(),
+                            Some("text" | "item" | "image" | "label")
+                        ))
                     && cmd["region"]
                         .as_str()
                         .is_none_or(|region| r["region"] == region)
@@ -385,10 +539,16 @@ impl Tab {
             .skip(offset);
         let (rows, more) = bounded_rows(hits, limit, 4096);
         let next = more.then_some(offset.saturating_add(rows.len()));
-        Ok(
-            json!({"tab":id,"url":self.url.as_str(),"status":self.status,"title":self.title,"revision":self.revision,
-            "elements":rows,"next":next,"truncated":self.truncated||self.rows.len()>=10000}),
-        )
+        let mut output = json!({"tab":id,"url":self.url.as_str(),"status":self.status,"title":self.title,"revision":self.revision,
+            "elements":rows,"next":next,"truncated":self.truncated||self.rows.len()>=10000});
+        if visible.is_some() {
+            output["viewport_source"] = json!(if cmd.get("_visible").is_some() {
+                "viewer"
+            } else {
+                "estimated"
+            })
+        }
+        Ok(output)
     }
     fn act(&mut self, action: &Value) -> Result<Value> {
         self.action = param(action, "type")?.chars().take(24).collect();
@@ -413,7 +573,7 @@ impl Tab {
         let mut local = action.clone();
         if let Some(r) = action.get("ref") {
             let name = r.as_str().context("invalid ref")?;
-            ensure!(self.rows.iter().any(|row| row["ref"] == name), "STALE_REF");
+            ensure!(self.positions.contains_key(name), "STALE_REF");
             local["ref"] = json!(name.strip_prefix(&self.prefix).context("STALE_REF")?);
             self.cursor = Some(name.into());
         }

@@ -77,6 +77,10 @@ jobs:
       - run: python3 bench/session.py --binary target/release/mar
       - run: python3 bench/cloud.py --binary target/release/mar
       - run: python3 bench/agent.py --count 100
+      - name: Check viewer windows and handover
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/viewer" websocket-client==1.9.2
+          PYTHONPATH="$RUNNER_TEMP/viewer" python3 bench/viewport.py
       - run: npm install --no-save puppeteer-core
 
       - name: Drive the endpoint with a real client

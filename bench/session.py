@@ -29,7 +29,23 @@ class Site(BaseHTTPRequestHandler):
             else "text/html; charset=utf-8",
         )
         self.end_headers()
-        if self.path == "/form":
+        if self.path == "/outline":
+            self.wfile.write(b"""<body>
+            <h1><span>R</span><span>u</span><span>n</span></h1>
+            <button aria-controls="menu" aria-expanded="false">Options</button>
+            <div id="menu"><a href="/unused">Hidden link</a></div>
+            <button id="open" onclick="document.querySelector('section').hidden=false">Settings</button>
+            <section hidden role="dialog" aria-modal="true">
+              <h2>Preferences</h2>
+              <form><label for="email">Business email</label><input id="email" placeholder="Work" type="email" required>
+              <input type="password" value="private-value">
+              <button type="button" onclick="document.querySelector('section').hidden=true">Dismiss</button></form>
+            </section>
+            <p>Current <button onclick="this.textContent='After'">Before</button></p>
+            <p style="display:none">Private note</p>
+            <div style="height:1500px"></div><button>Below fold</button>
+            </body>""")
+        elif self.path == "/form":
             self.wfile.write(
                 b'<body><form method="post" action="/stall"><button>Confirm</button></form></body>'
             )
@@ -56,6 +72,21 @@ class Site(BaseHTTPRequestHandler):
                 new ResizeObserver(([e])=>{resized=e.contentRect.width===80;update()}).observe(item);
                 new IntersectionObserver(([e])=>{visible=e.isIntersecting;update()}).observe(item);
               </script></body>""")
+        elif self.path == "/queue":
+            self.server.tenth = threading.Event()
+            page = "<h1></h1>" + "".join(
+                f'<script defer src="/part-{i}.js"></script>' for i in range(1, 11)
+            )
+            self.wfile.write(page.encode())
+        elif self.path.startswith("/part-"):
+            part = self.path[6:-3]
+            if part == "9" and not self.server.tenth.wait(3):
+                part = "blocked"
+            if part == "10":
+                self.server.tenth.set()
+            self.wfile.write(
+                f'document.querySelector("h1").textContent+="{part}";'.encode()
+            )
         elif self.path == "/slow":
             self.wfile.write(
                 b'<body><main><h1>EARLY</h1><p>First paragraph of the article. More facts and details for the reader.</p><script src="/a.js"></script><script defer src="/d.js"></script>'
@@ -132,6 +163,53 @@ def check_actions(binary, url):
         assert (
             run("act", actions=[{"type": "click", "ref": refs["link"]}])["url"]
             == url + "next"
+        )
+        queued = run("open", url=url + "queue")
+        assert queued["elements"][0]["name"] == "12345678910", queued
+        outline = run("open", url=url + "outline", full=True)
+        names = [row["name"] for row in outline["elements"]]
+        assert "Run" in names and not {
+            "R",
+            "u",
+            "n",
+            "Private note",
+            "Hidden link",
+            "Business email",
+        }.intersection(names), names
+        viewport = run("snapshot", viewport=True)
+        assert viewport["viewport_source"] == "estimated" and "Below fold" not in str(
+            viewport
+        )
+        before = next(row for row in outline["elements"] if row["name"] == "Before")
+        small = run("find", query="Before", compact=True)
+        assert [before["ref"], "button", "Before"] in small["elements"]
+        update = run(
+            "act", actions=[{"type": "click", "ref": before["ref"]}], compact=True
+        )
+        assert sorted(row[2] for row in update["changed"]) == [
+            "After",
+            "Current After",
+        ], update
+        settings = next(
+            r["ref"] for r in outline["elements"] if r["name"] == "Settings"
+        )
+        run("act", actions=[{"type": "click", "ref": settings}])
+        modal = run("snapshot")
+        assert "Below fold" not in str(modal) and "Settings" not in str(modal)
+        email = next(r for r in modal["elements"] if r["role"] == "textbox")
+        assert (
+            email["name"] == "Business email"
+            and email["required"]
+            and email["placeholder"] == "Work"
+        ), email
+        assert (
+            run(
+                "act",
+                actions=[
+                    {"type": "fill", "ref": email["ref"], "text": "test@example.com"}
+                ],
+            )["changed"][0]["value"]
+            == "test@example.com"
         )
         first = run("open", url=url + "catalog")
         assert len(first["elements"]) == 16 and first["next"] == 16

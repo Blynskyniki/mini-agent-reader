@@ -27,7 +27,7 @@ def main():
     root = "http://" + bind
     token = secrets.token_hex(24)
 
-    def api(path, cmd=None, method=None, auth=token):
+    def api(path, cmd=None, method=None, auth=token, origin=None):
         data = json.dumps(cmd).encode() if cmd is not None else None
         req = Request(
             root + path,
@@ -35,7 +35,12 @@ def main():
             headers={"Authorization": "Bearer " + auth},
             method=method,
         )
+        if origin is not None:
+            req.add_header("Origin", origin)
         with urlopen(req, timeout=12) as res:
+            if res.status == 202:
+                assert not res.read()
+                return res.status
             return (
                 res.read()
                 if res.headers.get_content_type() == "image/png"
@@ -200,6 +205,69 @@ def main():
                         },
                     )
                     assert "Saved" in str(found)
+                key = leases[0]["agent_key"]
+                endpoint = paths[0] + "/mcp"
+
+                def rpc_http(method, params=None):
+                    msg = {
+                        "jsonrpc": "2.0",
+                        "id": 13,
+                        "method": method,
+                        "params": params or {},
+                    }
+                    return api(endpoint, msg, auth=key)
+
+                expect(
+                    401,
+                    endpoint,
+                    {"jsonrpc": "2.0", "method": "tools/list", "id": 3},
+                    auth=token,
+                )
+                expect(405, endpoint, auth=key)
+                expect(
+                    403,
+                    endpoint,
+                    {"jsonrpc": "2.0", "method": "ping", "id": 4},
+                    auth=key,
+                    origin="https://example.org",
+                )
+                if args.count > 1:
+                    expect(
+                        401,
+                        endpoint,
+                        {"jsonrpc": "2.0", "method": "ping", "id": 5},
+                        auth=leases[1]["agent_key"],
+                    )
+                assert (
+                    rpc_http("initialize")["result"]["serverInfo"]["name"]
+                    == "mini-agent-reader"
+                )
+                assert (
+                    api(
+                        endpoint,
+                        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                        auth=key,
+                    )
+                    == 202
+                )
+                assert [
+                    v["name"] for v in rpc_http("tools/list")["result"]["tools"]
+                ] == ["browser"]
+                assert "Saved" in str(
+                    rpc_http(
+                        "tools/call",
+                        {
+                            "name": "browser",
+                            "arguments": {"op": "find", "query": "Saved"},
+                        },
+                    )
+                )
+                assert "error" in rpc_http(
+                    "tools/call", {"name": "read", "arguments": {"url": url}}
+                )
+                assert rpc_http(
+                    "tools/call", {"name": "browser", "arguments": {"op": "frame"}}
+                )["result"]["isError"]
                 geometry = api(paths[0], {"op": "open", "url": url + "geometry"})
                 assert "1/true/true" in str(geometry), geometry
                 boxes = {n["text"]: n for n in api(paths[0], {"op": "frame"})["nodes"]}

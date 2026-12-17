@@ -13,7 +13,53 @@ fn allowed(list: &str, s: &str) -> bool {
     list.split_ascii_whitespace().any(|v| v == s)
 }
 
+const WINDOW: usize = 5000;
+
+/// Keep the document head and ancestors intact across body windows. The
+/// interval for each subtree lets a viewer skip whole off-screen branches.
+#[derive(Default)]
+struct Window {
+    intervals: HashMap<NodeId, (usize, usize)>,
+    index: usize,
+    count: usize,
+}
+impl Window {
+    fn new(doc: &Document, index: usize) -> Self {
+        let mut window = Self {
+            count: 1,
+            ..Default::default()
+        };
+        if doc.len() <= 2 * WINDOW {
+            return window;
+        }
+        let Some(body) = doc.body() else {
+            return window;
+        };
+        let nodes: Vec<_> = doc.descendants(body).collect();
+        if nodes.len() <= 2 * WINDOW {
+            return window;
+        }
+        window.count = nodes.len().div_ceil(WINDOW);
+        window.index = index.min(window.count - 1);
+        for (start, &id) in nodes.iter().enumerate().rev() {
+            let end = doc
+                .node(id)
+                .last_child
+                .and_then(|c| window.intervals.get(&c))
+                .map_or(start + 1, |(_, end)| *end);
+            window.intervals.insert(id, (start, end));
+        }
+        window
+    }
+    fn contains(&self, id: NodeId) -> bool {
+        self.intervals.get(&id).is_none_or(|&(start, end)| {
+            start < (self.index + 1) * WINDOW && end > self.index * WINDOW
+        })
+    }
+}
+
 struct Projection<'a> {
+    window: Window,
     doc: &'a Document,
     controls: HashMap<&'a str, &'a Value>,
     nodes: serde_json::Map<String, Value>,
@@ -22,6 +68,9 @@ struct Projection<'a> {
 }
 impl Projection<'_> {
     fn visit(&mut self, id: NodeId, depth: usize, svg: bool) -> Option<String> {
+        if !self.window.contains(id) {
+            return None;
+        }
         if self.limited || depth > 128 || self.nodes.len() >= 20000 || self.bytes > 4 * 1024 * 1024
         {
             self.limited = true;
@@ -157,12 +206,17 @@ impl Projection<'_> {
     }
 }
 
-pub fn tree(doc: &Document, rows: &[Value], prefix: &str) -> Value {
+#[cfg(test)]
+fn tree(doc: &Document, rows: &[Value], prefix: &str) -> Value {
+    window_tree(doc, rows, prefix, 0)
+}
+pub fn window_tree(doc: &Document, rows: &[Value], prefix: &str, index: usize) -> Value {
     let controls = rows
         .iter()
         .filter_map(|row| Some((row["ref"].as_str()?.strip_prefix(prefix)?, row)))
         .collect();
     let mut projection = Projection {
+        window: Window::new(doc, index),
         doc,
         controls,
         nodes: Default::default(),
@@ -172,7 +226,7 @@ pub fn tree(doc: &Document, rows: &[Value], prefix: &str) -> Value {
     let root = doc
         .document_element()
         .and_then(|id| projection.visit(id, 0, false));
-    json!({"root":root,"tree":projection.nodes,"limited":projection.limited})
+    json!({"root":root,"tree":projection.nodes,"limited":projection.limited,"window":projection.window.index,"windows":projection.window.count})
 }
 
 #[cfg(test)]
@@ -215,5 +269,29 @@ mod tests {
         assert!(text.contains("••••") && text.contains("M1 2"));
         let nodes = data["tree"].as_object().unwrap();
         assert_eq!(nodes.values().filter(|n| n["tag"] == "span").count(), 2);
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    #[test]
+    fn later_parts_retain_ancestors_and_styles_without_early_cards() {
+        let html = format!(
+            "<style>p{{color:blue}}</style><main><p>First marker</p>{}<p>Last marker</p></main>",
+            "<p>Text</p>".repeat(6000)
+        );
+        let doc = mar_dom::parse_html(&html).document;
+        let first = window_tree(&doc, &[], "t-", 0);
+        let last = window_tree(&doc, &[], "t-", 999);
+        assert!(first["windows"].as_u64().unwrap() >= 3);
+        assert!(first.to_string().contains("First marker"));
+        let text = last.to_string();
+        assert!(
+            !text.contains("First marker")
+                && text.contains("Last marker")
+                && text.contains("color:blue")
+        );
+        assert!(last["tree"].as_object().unwrap().len() < WINDOW + 20);
     }
 }

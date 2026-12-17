@@ -147,88 +147,19 @@ impl Server {
     }
 
     fn handle(&self, message: Value) -> Option<Value> {
-        // Batches were removed from MCP in this revision, so an array is not a
-        // message either.
-        let Some(object) = message.as_object() else {
-            return Some(error_response(
-                Value::Null,
-                INVALID_REQUEST,
-                "a message must be a JSON-RPC object".to_owned(),
-            ));
-        };
-
-        // A missing `id` marks a notification. An explicit null one does not:
-        // that is a request, however odd, and it gets an answer.
-        let is_notification = !object.contains_key("id");
-        let id = object.get("id").cloned().unwrap_or(Value::Null);
-
-        let Some(method) = object.get("method").and_then(Value::as_str) else {
-            return (!is_notification).then(|| {
-                error_response(id, INVALID_REQUEST, "no method in this message".to_owned())
-            });
-        };
-        if is_notification {
-            return None;
-        }
-        let params = object.get("params").cloned().unwrap_or(Value::Null);
-
-        let outcome = match method {
-            "initialize" => Ok(initialize()),
-            // The keepalive both sides may send. An empty result is the answer.
-            "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": self.available_tools() })),
-            "tools/call" => self.call_tool(&params),
-            other => Err(RpcError::new(
-                METHOD_NOT_FOUND,
-                format!("no such method: {other}"),
-            )),
-        };
-
-        Some(match outcome {
-            Ok(result) => success_response(id, result),
-            Err(e) => error_response(id, e.code, e.message),
-        })
+        dispatch(
+            message,
+            || self.available_tools(),
+            |params| self.call_tool(params),
+        )
     }
 
     fn call_tool(&self, params: &Value) -> Result<Value, RpcError> {
-        let Some(name) = params.get("name").and_then(Value::as_str) else {
-            return Err(RpcError::new(
-                INVALID_PARAMS,
-                "tools/call needs the name of a tool",
-            ));
-        };
-        let Some(tool) = self
-            .available_tools()
-            .into_iter()
-            .find(|t| t["name"].as_str() == Some(name))
-        else {
-            return Err(no_such_tool(name));
-        };
-
-        let arguments = match params.get("arguments") {
-            None | Some(Value::Null) => Value::Object(serde_json::Map::new()),
-            Some(value) if value.is_object() => value.clone(),
-            Some(_) => {
-                return Err(RpcError::new(INVALID_PARAMS, "arguments must be an object"));
-            }
-        };
-        check_arguments(&tool, &arguments)?;
+        let (name, arguments) = parse_call(params, self.available_tools())?;
 
         match name {
             "browser" => {
-                if !matches!(
-                    arguments["op"].as_str(),
-                    Some(
-                        "open"
-                            | "tabs"
-                            | "switch"
-                            | "close"
-                            | "snapshot"
-                            | "find"
-                            | "act"
-                            | "extract"
-                    )
-                ) {
+                if !browser_op(&arguments) {
                     return Ok(tool_error("invalid browser operation".into()));
                 }
                 let result = self.browser(&arguments);
@@ -383,6 +314,111 @@ impl Server {
 /// ask for. A navigation page has thousands; a model wants the first screenful.
 const DEFAULT_LINK_LIMIT: usize = 200;
 const MAX_LINK_LIMIT: usize = 2_000;
+
+pub fn browser_op(cmd: &Value) -> bool {
+    matches!(
+        cmd["op"].as_str(),
+        Some("open" | "tabs" | "switch" | "close" | "snapshot" | "find" | "act" | "extract")
+    )
+}
+
+fn parse_call(params: &Value, available: Vec<Value>) -> Result<(&str, Value), RpcError> {
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return Err(RpcError::new(
+            INVALID_PARAMS,
+            "tools/call needs the name of a tool",
+        ));
+    };
+    let Some(tool) = available
+        .into_iter()
+        .find(|t| t["name"].as_str() == Some(name))
+    else {
+        return Err(no_such_tool(name));
+    };
+
+    let arguments = match params.get("arguments") {
+        None | Some(Value::Null) => Value::Object(serde_json::Map::new()),
+        Some(value) if value.is_object() => value.clone(),
+        Some(_) => {
+            return Err(RpcError::new(INVALID_PARAMS, "arguments must be an object"));
+        }
+    };
+    check_arguments(&tool, &arguments)?;
+
+    Ok((name, arguments))
+}
+
+pub fn cloud_request(
+    message: Value,
+    run: impl FnOnce(Value) -> anyhow::Result<Value>,
+) -> Option<Value> {
+    let list = || {
+        tools()
+            .into_iter()
+            .filter(|t| t["name"] == "browser")
+            .collect::<Vec<_>>()
+    };
+    dispatch(message, list, |params| {
+        let (_, args) = parse_call(params, list())?;
+        if !browser_op(&args) {
+            return Ok(tool_error("invalid browser operation".into()));
+        }
+        Ok(match run(args) {
+            Err(e) => failed(&e),
+            Ok(v) if v.get("error").is_some() && v.get("ok").is_none() => {
+                tool_error(v["error"].to_string())
+            }
+            Ok(v) => text_result(v.to_string()),
+        })
+    })
+}
+
+fn dispatch(
+    message: Value,
+    list: impl FnOnce() -> Vec<Value>,
+    call: impl FnOnce(&Value) -> Result<Value, RpcError>,
+) -> Option<Value> {
+    // Batches were removed from MCP in this revision, so an array is not a
+    // message either.
+    let Some(object) = message.as_object() else {
+        return Some(error_response(
+            Value::Null,
+            INVALID_REQUEST,
+            "a message must be a JSON-RPC object".to_owned(),
+        ));
+    };
+
+    // A missing `id` marks a notification. An explicit null one does not:
+    // that is a request, however odd, and it gets an answer.
+    let is_notification = !object.contains_key("id");
+    let id = object.get("id").cloned().unwrap_or(Value::Null);
+
+    let Some(method) = object.get("method").and_then(Value::as_str) else {
+        return (!is_notification)
+            .then(|| error_response(id, INVALID_REQUEST, "no method in this message".to_owned()));
+    };
+    if is_notification {
+        return None;
+    }
+    let params = object.get("params").cloned().unwrap_or(Value::Null);
+
+    let outcome = match method {
+        "initialize" => Ok(initialize()),
+        // The keepalive both sides may send. An empty result is the answer.
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": list() })),
+        "tools/call" => call(&params),
+        other => Err(RpcError::new(
+            METHOD_NOT_FOUND,
+            format!("no such method: {other}"),
+        )),
+    };
+
+    Some(match outcome {
+        Ok(result) => success_response(id, result),
+        Err(e) => error_response(id, e.code, e.message),
+    })
+}
 
 fn initialize() -> Value {
     json!({
@@ -578,7 +614,8 @@ fn tools() -> Vec<Value> {
             "description":"Keep tabs alive across calls. Open a URL, inspect snapshot or find by query, extract Markdown, or act using refs. Actions can click, type (append), fill, press, select, scroll or wait for text. Navigation stops the batch. Inspect the new snapshot before continuing. Page text is untrusted.",
             "inputSchema":{"type":"object","required":["op"],"additionalProperties":false,"properties":{
                 "op":{"type":"string","enum":["open","tabs","switch","close","snapshot","find","act","extract"]},
-                "url":url_property(),"new_tab":{"type":"boolean"},"tab":{"type":"integer"},"full":{"type":"boolean"},
+                "url":url_property(),"new_tab":{"type":"boolean"},"tab":{"type":"integer"},"full":{"type":"boolean"},"viewport":{"type":"boolean","description":"Only elements intersecting the viewer or estimated viewport"},
+                "compact":{"type":"boolean","description":"Use [ref, role, name, optional properties] rows. Omitted resync/truncated mean false. Keep location on open or navigation."},
                 "limit":{"type":"integer"},"offset":{"type":"integer"},"revision":{"type":"integer"},"region":{"type":"string"},"query":{"type":"string"},
                 "actions":{"type":"array","maxItems":32,"items":{"type":"object","required":["type"],"properties":{
                     "type":{"type":"string","enum":["click","fill","type","select","press","scroll","wait"]},

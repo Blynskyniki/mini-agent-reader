@@ -1,4 +1,5 @@
 mod assets;
+mod cache;
 pub mod remote;
 mod view;
 pub(crate) mod worker;
@@ -24,6 +25,9 @@ struct Slot {
     viewer: String,
     control: String,
     navigation_failed: bool,
+    visible: Option<(Instant, Vec<String>)>,
+    field_patch: Option<Value>,
+    returned: bool,
     human: bool,
     paused: bool,
     last: Instant,
@@ -81,6 +85,9 @@ impl Pool {
                 sequence: 1,
                 paused: false,
                 navigation_failed: false,
+                visible: None,
+                field_patch: None,
+                returned: false,
                 human: false,
                 restarts: self.restarts.clone(),
                 agent_key,
@@ -130,9 +137,11 @@ impl Slot {
             .context("expired session")?
             .execute(cmd, self.timeout);
         if let Err(error) = result {
+            self.field_patch = None;
             self.worker.take();
             self.frame = None;
             self.mirror = Default::default();
+            self.visible = None;
             self.assets = None;
             self.sequence += 1;
             self.worker = Some(Worker::spawn()?);
@@ -143,10 +152,29 @@ impl Slot {
         result
     }
 
-    fn command(&mut self, cmd: Value, human: bool) -> Result<Value> {
+    fn command(&mut self, mut cmd: Value, human: bool) -> Result<Value> {
         ensure!(self.human == human, "control held by other party");
         ensure!(self.worker.is_some(), "expired session");
-        match cmd["op"].as_str() {
+        if let Some(fields) = cmd.as_object_mut() {
+            fields.remove("_watching");
+            fields.remove("_visible");
+        }
+        if cmd["viewport"] == true
+            && matches!(cmd["op"].as_str(), Some("snapshot" | "find"))
+            && let Some((at, refs)) = &self.visible
+            && at.elapsed() < Duration::from_secs(2)
+        {
+            cmd["_visible"] = json!(refs);
+        }
+        if !human && self.returned && cmd["op"] == "act" {
+            anyhow::bail!("CONTROL_RETURNED: refresh snapshot before taking action");
+        }
+        let confirms = !human
+            && matches!(
+                cmd["op"].as_str(),
+                Some("snapshot" | "find" | "open" | "switch")
+            );
+        let mut result = match cmd["op"].as_str() {
             Some("pause" | "resume") => {
                 self.paused = cmd["op"] == "pause";
                 self.last = Instant::now();
@@ -156,11 +184,16 @@ impl Slot {
             Some("act" | "open" | "switch" | "close" | "suspend" | "restore") => {
                 ensure!(!self.paused, "session paused");
                 self.sequence += 1;
+                if self.mirror.strong_count() > 0 && cmd["op"] == "act" {
+                    cmd["_watching"] = json!(true);
+                }
                 self.frame = None;
                 self.mirror = Default::default();
+                self.visible = None;
                 let is_action = cmd["op"] == "act";
                 let opening = cmd["op"] == "open";
-                let result = self.run(cmd)?;
+                let mut result = self.run(cmd)?;
+                self.field_patch = result.as_object_mut().and_then(|v| v.remove("_field"));
                 self.navigation_failed = opening && result.get("error").is_some();
                 if result["navigated"] == true || (!is_action && result.get("error").is_none()) {
                     self.assets = None;
@@ -168,14 +201,21 @@ impl Slot {
                 Ok(result)
             }
             _ => self.run(cmd),
+        }?;
+        if confirms && result.get("error").is_none() && self.returned {
+            result["control_returned"] = json!(true);
+            self.returned = false;
         }
+        Ok(result)
     }
 
-    fn mirror(&mut self) -> Result<Arc<Value>> {
-        if let Some(view) = self.mirror.upgrade() {
+    fn mirror(&mut self, window: usize) -> Result<Arc<Value>> {
+        if let Some(view) = self.mirror.upgrade()
+            && view["window"] == window
+        {
             return Ok(view);
         }
-        let mut view = self.run(json!({"op":"mirror"}))?;
+        let mut view = self.run(json!({"op":"mirror","window":window}))?;
         if let (Some(base), Some(prefix)) = (view["base"].take().as_str(), view["prefix"].as_str())
         {
             if self.assets.as_ref().is_none_or(|a| a.prefix != prefix) {
@@ -259,8 +299,19 @@ fn route(mut req: Request, pool: &Pool, authorization: &str) {
         }
         return;
     }
+    let mcp = matches!(parts.as_slice(), ["sessions", _, "mcp"]);
+    if mcp {
+        if method != "POST" {
+            reply(req, 405, Value::Null);
+            return;
+        }
+        if header(&req, "Origin").is_some() {
+            reply(req, 403, Value::Null);
+            return;
+        }
+    }
     let admin = header(&req, "Authorization") == Some(authorization);
-    if !admin && !(method == "POST" && matches!(parts.as_slice(), ["sessions", _])) {
+    if !mcp && !admin && !(method == "POST" && matches!(parts.as_slice(), ["sessions", _])) {
         reply(req, 401, json!({"error":"unauthorized"}));
         return;
     }
@@ -270,7 +321,7 @@ fn route(mut req: Request, pool: &Pool, authorization: &str) {
         reply(
             req,
             200,
-            json!({"active":active,"warm":warm,"capacity":pool.capacity,
+            json!({"viewers":view::viewer_count(),"public_cache":pool.resources.stats(),"active":active,"warm":warm,"capacity":pool.capacity,
             "restarts":pool.restarts.load(Ordering::Relaxed),"commands":pool.calls.load(Ordering::Relaxed),"expired":pool.expired.load(Ordering::Relaxed)}),
         );
         return;
@@ -282,7 +333,7 @@ fn route(mut req: Request, pool: &Pool, authorization: &str) {
         }
         return;
     }
-    let ["sessions", id] = parts.as_slice() else {
+    let (["sessions", id] | ["sessions", id, "mcp"]) = parts.as_slice() else {
         reply(req, 404, Value::Null);
         return;
     };
@@ -310,21 +361,26 @@ fn route(mut req: Request, pool: &Pool, authorization: &str) {
         reply(req, 400, json!({"error":"invalid JSON"}));
         return;
     };
-    if !admin {
+    if !admin || mcp {
         let authorized = header(&req, "Authorization")
             .and_then(|v| v.strip_prefix("Bearer "))
             .is_some_and(|k| k == slot.lock().unwrap().agent_key);
-        if !authorized
-            || !matches!(
-                cmd["op"].as_str(),
-                Some(
-                    "open" | "tabs" | "switch" | "close" | "snapshot" | "find" | "act" | "extract"
-                )
-            )
-        {
+        if !authorized || (!mcp && !crate::mcp::browser_op(&cmd)) {
             reply(req, 401, json!({"error":"unauthorized"}));
             return;
         }
+    }
+    if mcp {
+        let result = crate::mcp::cloud_request(cmd, |args| {
+            pool.calls.fetch_add(1, Ordering::Relaxed);
+            slot.lock().unwrap().command(args, false)
+        });
+        if let Some(payload) = result {
+            reply(req, 200, payload)
+        } else {
+            let _ = req.respond(Response::empty(202));
+        }
+        return;
     }
     pool.calls.fetch_add(1, Ordering::Relaxed);
     let png = cmd["op"] == "screenshot";

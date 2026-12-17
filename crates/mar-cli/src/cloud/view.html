@@ -131,6 +131,9 @@
     </header>
     <div id="hint" role="status" hidden></div>
     <nav id="tabs"></nav>
+    <div id="paging" hidden>
+      <button id="prev">← Назад</button> <span id="part"></span> <button id="next">Дальше →</button>
+    </div>
     <form hidden id="navigation">
       <input id="address" type="url" required placeholder="https://" /><button>Открыть</button>
     </form>
@@ -156,10 +159,8 @@
     window.addEventListener('load', () => {
       const $ = (id) => document.getElementById(id);
       const [id, token] = location.hash.slice(1).split('/');
-      const ws = new WebSocket(
-        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/live/' + id,
-        'mar.' + token,
-      );
+      const endpoint = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/live/' + id;
+      let ws;
       let meta = {},
         owns = false,
         paused = false,
@@ -221,6 +222,30 @@
         body = doc.body,
         root = doc.documentElement;
       const policy = head.querySelector('meta');
+      let canControl = false;
+      const visible = new Set();
+      const bounds = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const ref = entry.target.dataset.marRef;
+            if (!ref) continue;
+            if (entry.isIntersecting && entry.target.isConnected) visible.add(ref);
+            else visible.delete(ref);
+          }
+        },
+        { root: doc },
+      );
+      function poll() {
+        const refs = canControl ? Array.from(visible).slice(0, 256) : undefined;
+        send({ op: 'poll', sequence: meta.sequence, visible: refs });
+      }
+      function changeWindow(direction) {
+        const index = meta.window + direction;
+        if (!busy && index >= 0 && index < meta.windows)
+          send({ op: 'window', sequence: meta.sequence, window: index });
+      }
+      $('prev').onclick = () => changeWindow(-1);
+      $('next').onclick = () => changeWindow(1);
       const assetsWaiting = new WeakMap();
       const problems = new Set();
       function failed(key) {
@@ -354,6 +379,8 @@
         problems.clear();
         $('downloads').textContent = '';
         images.disconnect();
+        bounds.disconnect();
+        visible.clear();
         elements.clear();
         descriptions.clear();
         lastScroll = undefined;
@@ -386,6 +413,10 @@
         if (row.text != null) {
           el.data = row.text;
           return;
+        }
+        if (el.dataset.marRef) {
+          visible.delete(el.dataset.marRef);
+          bounds.unobserve(el);
         }
         for (const attr of Array.from(el.attributes)) el.removeAttribute(attr.name);
         for (const [name, value] of Object.entries(row.attrs)) {
@@ -421,7 +452,10 @@
           el.readOnly = true;
         }
         if (['input', 'textarea', 'option'].includes(row.tag)) el.value = row.value ?? '';
-        if (row.ref) el.dataset.marRef = row.ref;
+        if (row.ref) {
+          el.dataset.marRef = row.ref;
+          if (canControl) bounds.observe(el);
+        }
       }
       function reconcile(key, row) {
         if (!row.children) return;
@@ -453,6 +487,10 @@
           const el = elements.get(key);
           if (el && ![root, head, body].includes(el)) {
             if (el.localName === 'img') images.unobserve(el);
+            if (el.dataset?.marRef) {
+              bounds.unobserve(el);
+              visible.delete(el.dataset.marRef);
+            }
             el.remove();
           }
           elements.delete(key);
@@ -533,17 +571,45 @@
         },
         { passive: false },
       );
-      ws.onopen = () => send({ op: 'poll' });
-      ws.onclose = () => {
+      // Only a stalled initial handshake may be retried. Once open, a
+      // disconnect never replays input or silently reacquires control.
+      function connect(retry = true) {
+        const socket = new WebSocket(endpoint, 'mar.' + token);
+        ws = socket;
+        const timeout = setTimeout(() => {
+          if (socket.readyState !== WebSocket.CONNECTING) return;
+          socket.onclose = null;
+          socket.onopen = null;
+          socket.close();
+          if (retry) {
+            $('status').textContent = 'Повторное подключение…';
+            connect(false);
+          } else disconnected();
+        }, 5000);
+        socket.onopen = () => {
+          clearTimeout(timeout);
+          send({ op: 'poll' });
+        };
+        socket.onmessage = receive;
+        socket.onclose = () => {
+          clearTimeout(timeout);
+          disconnected();
+        };
+      }
+      function disconnected() {
+        clearTimeout(timer);
+        queued = null;
+        owns = false;
         clear();
+        $('paging').hidden = true;
         meta = {};
         showTabs();
         $('take').hidden = true;
         $('pause').hidden = true;
         $('navigation').style.display = 'none';
         $('status').textContent = 'Соединение закрыто';
-      };
-      ws.onmessage = (event) => {
+      }
+      function receive(event) {
         busy = false;
         const msg = JSON.parse(event.data);
         if (msg.expired) {
@@ -553,6 +619,7 @@
         if (msg.error) $('notice').textContent = msg.error;
         if ('owns' in msg) {
           const changed = owns !== msg.owns || paused !== msg.paused;
+          canControl = msg.canControl;
           owns = msg.owns;
           paused = msg.paused;
           if (changed) showTabs();
@@ -580,10 +647,16 @@
           $('navigation').style.display = owns ? 'flex' : 'none';
         }
         if (msg.patch) {
+          const moved = meta.window !== msg.meta.window;
           meta = msg.meta;
+          $('paging').hidden = !(meta.windows > 1);
+          $('part').textContent = 'Часть ' + (meta.window + 1) + ' из ' + meta.windows;
+          $('prev').disabled = !meta.window;
+          $('next').disabled = meta.window + 1 >= meta.windows;
           showTabs();
           $('notice').textContent = meta.notice || 'Последняя команда · ' + (meta.action || '—');
           draw(msg);
+          if (moved && meta.windows > 1) surface.contentWindow.scrollTo(0, 0);
           if (meta.limited) $('notice').textContent = 'Страница показана частично';
         }
         if (queued) {
@@ -592,8 +665,9 @@
           send(next);
           return;
         }
-        timer = setTimeout(() => send({ op: 'poll' }), document.hidden ? 3000 : owns ? 100 : 350);
-      };
+        timer = setTimeout(poll, document.hidden ? 3000 : owns ? 100 : 350);
+      }
+      connect();
       $('take').onclick = () => send({ op: owns ? 'release' : 'take' });
       $('pause').onclick = () => send({ op: paused ? 'resume' : 'pause' });
       $('navigation').onsubmit = (e) => {

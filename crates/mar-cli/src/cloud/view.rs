@@ -11,6 +11,18 @@ use tungstenite::{
 
 static VIEWERS: AtomicUsize = AtomicUsize::new(0);
 
+pub(super) fn viewer_count() -> usize {
+    VIEWERS.load(Ordering::Relaxed)
+}
+
+struct ViewerPermit;
+
+impl Drop for ViewerPermit {
+    fn drop(&mut self) {
+        VIEWERS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 pub fn html(req: Request) {
     let _=req.respond(Response::from_string(include_str!("view.html"))
         .with_header(Header::from_bytes("Content-Type","text/html; charset=utf-8").unwrap())
@@ -122,8 +134,10 @@ pub fn upgrade(req: Request, lease: Lease) {
             .unwrap(),
         )
         .with_header(Header::from_bytes("Sec-WebSocket-Protocol", protocol.as_bytes()).unwrap());
+    let permit = ViewerPermit;
+    let io = req.upgrade("websocket", response);
     std::thread::spawn(move || {
-        let io = req.upgrade("websocket", response);
+        let _permit = permit;
         let config = WebSocketConfig::default()
             .max_message_size(Some(65536))
             .max_frame_size(Some(65536));
@@ -149,9 +163,10 @@ pub fn upgrade(req: Request, lease: Lease) {
             }
         }
         if owns {
-            lease.lock().unwrap().human = false;
+            let mut slot = lease.lock().unwrap();
+            slot.human = false;
+            slot.returned = true;
         }
-        VIEWERS.fetch_sub(1, Ordering::Relaxed);
     });
 }
 
@@ -175,9 +190,36 @@ fn respond(
         Some("release") => {
             ensure!(*owns, "not in control");
             slot.human = false;
+            slot.returned = true;
             *owns = false;
         }
-        Some("poll") => {}
+        Some("poll") => {
+            if control
+                && (*owns || !slot.human)
+                && cmd["sequence"] == slot.sequence
+                && previous["sequence"] == slot.sequence
+                && let Some(refs) = cmd["visible"].as_array()
+            {
+                let allowed = previous["tree"].as_object();
+                let prefix = previous["prefix"].as_str().unwrap_or("");
+                let visible = refs
+                    .iter()
+                    .take(256)
+                    .filter_map(|r| {
+                        let key = r.as_str()?.strip_prefix(prefix)?;
+                        let row = allowed?.get(key)?;
+                        (row["ref"] == *r).then(|| r.as_str().unwrap().to_owned())
+                    })
+                    .collect();
+                slot.visible = Some((std::time::Instant::now(), visible));
+            }
+        }
+        Some("window") => {
+            ensure!(
+                cmd["sequence"] == slot.sequence && previous["sequence"] == slot.sequence,
+                "stale window"
+            );
+        }
         Some("act" | "open" | "switch" | "resume" | "pause") => {
             ensure!(*owns, "take control first");
             let result = slot.command(cmd.clone(), true)?;
@@ -192,13 +234,97 @@ fn respond(
     }
     let mut answer =
         json!({"canControl":control,"owns":owns,"human":slot.human,"paused":slot.paused});
-    if previous["sequence"] != slot.sequence {
-        let frame = slot.mirror()?;
+    if cmd["op"] != "window"
+        && previous["sequence"].as_u64().and_then(|v| v.checked_add(1)) == Some(slot.sequence)
+        && let Some(edit) = slot.field_patch.as_ref()
+        && previous["prefix"] == edit["prefix"]
+        && patch_fields(&mut answer, previous, edit, slot.sequence)
+    {
+        slot.mirror = std::sync::Arc::downgrade(previous);
+        return Ok(answer);
+    }
+    if previous["sequence"] != slot.sequence || cmd["op"] == "window" {
+        let mut index = if cmd["op"] == "window" {
+            cmd["window"].as_u64().unwrap_or(0)
+        } else {
+            previous["window"].as_u64().unwrap_or(0)
+        };
+        if index >= previous["windows"].as_u64().unwrap_or(1) {
+            index = 0
+        }
+        let mut frame = slot.mirror(index as usize)?;
+        if index != 0 && previous["prefix"] != frame["prefix"] {
+            frame = slot.mirror(0)?;
+        }
+        if control && (*owns || !slot.human) && previous["window"] != frame["window"] {
+            slot.visible = None
+        }
+
         drop(slot);
         append_patch(&mut answer, previous, &frame)?;
         *previous = frame;
     }
     Ok(answer)
+}
+
+/// The server and viewer share the last revision. Only patch existing
+/// controls. Any mismatch falls back to the full projection.
+fn patch_fields(
+    answer: &mut Value,
+    previous: &mut std::sync::Arc<Value>,
+    edit: &Value,
+    sequence: u64,
+) -> bool {
+    let Some(prefix) = edit["prefix"].as_str() else {
+        return false;
+    };
+    let Some(updates) = edit["updates"].as_array() else {
+        return false;
+    };
+    let mut patch = serde_json::Map::new();
+    for row in updates {
+        let Some(key) = row["ref"].as_str().and_then(|r| r.strip_prefix(prefix)) else {
+            return false;
+        };
+        let node = &previous["tree"][key];
+        if node.is_null() {
+            continue;
+        }
+        if !matches!(node["tag"].as_str(), Some("input" | "textarea"))
+            || node["ref"] != row["ref"]
+            || node["type"] == "password"
+        {
+            return false;
+        }
+        let mut changed = node.clone();
+        changed["value"] = row["value"].clone();
+        patch.insert(key.to_string(), changed);
+    }
+    let frame = std::sync::Arc::make_mut(previous);
+    for (key, row) in &patch {
+        frame["tree"][key] = row.clone()
+    }
+    for key in ["cursor", "action", "revision", "scroll"] {
+        frame[key] = edit[key].clone();
+    }
+    frame["sequence"] = json!(sequence);
+    answer["patch"] = Value::Object(patch);
+    answer["removed"] = json!([]);
+    answer["reset"] = json!(false);
+    answer["meta"] = frame_metadata(frame);
+    true
+}
+
+fn frame_metadata(frame: &Value) -> Value {
+    Value::Object(
+        frame
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| k.as_str() != "tree")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    )
 }
 
 fn append_patch(answer: &mut Value, previous: &Value, frame: &Value) -> Result<()> {
@@ -221,11 +347,7 @@ fn append_patch(answer: &mut Value, previous: &Value, frame: &Value) -> Result<(
     answer["removed"] = json!(removed);
     answer["patch"] = Value::Object(patch);
     answer["reset"] = json!(reset);
-    for (key, v) in frame.as_object().unwrap() {
-        if key != "tree" {
-            answer["meta"][key] = v.clone();
-        }
-    }
+    answer["meta"] = frame_metadata(frame);
     Ok(())
 }
 

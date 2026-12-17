@@ -14,6 +14,7 @@ browser-tls = ["dep:wreq", "dep:wreq-util", "dep:tokio", "dep:futures-util", "de
 mar-js.workspace = true
 ureq.workspace = true
 encoding_rs.workspace = true
+httpdate = "1"
 webpki-roots.workspace = true
 url.workspace = true
 thiserror.workspace = true
