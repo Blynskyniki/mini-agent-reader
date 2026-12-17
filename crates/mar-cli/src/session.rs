@@ -150,6 +150,24 @@ impl Session {
             let mut frame = if op == "mirror" {
                 let mut view =
                     crate::mirror::tree(&tab.page.document().borrow(), &tab.rows, &tab.prefix);
+                if tab.truncated {
+                    view["notice"] =
+                        json!("Достигнут лимит рендера. Часть страницы может отсутствовать.");
+                } else if tab.rows.len() <= 3
+                    && tab.rows.iter().any(|r| {
+                        let name = r["name"]
+                            .as_str()
+                            .unwrap_or("")
+                            .trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '…'));
+                        r["role"] == "progressbar"
+                            || name.eq_ignore_ascii_case("loading")
+                            || name.to_lowercase() == "загрузка"
+                    })
+                {
+                    view["notice"] = json!(
+                        "На странице остался индикатор загрузки. Содержимое не подтверждено."
+                    );
+                }
                 view["base"] = json!(tab.url.as_str());
                 view["prefix"] = json!(tab.prefix);
                 view["cursor"] = json!(tab.cursor);

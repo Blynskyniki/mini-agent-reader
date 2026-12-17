@@ -4,6 +4,7 @@
 //! decode whatever charset the server actually sent, and enforce policy so a
 //! page cannot drag the host somewhere it should not go.
 
+pub mod assets;
 mod charset;
 mod policy;
 mod robots;

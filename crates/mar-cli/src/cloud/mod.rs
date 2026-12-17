@@ -23,6 +23,7 @@ struct Slot {
     agent_key: String,
     viewer: String,
     control: String,
+    navigation_failed: bool,
     human: bool,
     paused: bool,
     last: Instant,
@@ -33,7 +34,7 @@ struct Slot {
     timeout: Duration,
 }
 struct Pool {
-    config: ClientConfig,
+    resources: assets::Queue,
     leases: Mutex<HashMap<String, Lease>>,
     spare: Mutex<Vec<Worker>>,
     starting: std::sync::atomic::AtomicUsize,
@@ -79,6 +80,7 @@ impl Pool {
                 last: Instant::now(),
                 sequence: 1,
                 paused: false,
+                navigation_failed: false,
                 human: false,
                 restarts: self.restarts.clone(),
                 agent_key,
@@ -157,7 +159,9 @@ impl Slot {
                 self.frame = None;
                 self.mirror = Default::default();
                 let is_action = cmd["op"] == "act";
+                let opening = cmd["op"] == "open";
                 let result = self.run(cmd)?;
+                self.navigation_failed = opening && result.get("error").is_some();
                 if result["navigated"] == true || (!is_action && result.get("error").is_none()) {
                     self.assets = None;
                 }
@@ -186,6 +190,9 @@ impl Slot {
         } else {
             self.assets = None;
             view = json!({"tree":{},"notice":view["error"]});
+        }
+        if self.navigation_failed {
+            view["notice"] = json!("Не удалось открыть страницу. Проверьте ответ open у агента.");
         }
         view["sequence"] = json!(self.sequence);
         let view = Arc::new(view);
@@ -238,7 +245,7 @@ fn route(mut req: Request, pool: &Pool, authorization: &str) {
         && method == "GET"
     {
         let session = pool.leases.lock().unwrap().get(*id).cloned();
-        assets::serve(req, session, prefix, index, &pool.config);
+        pool.resources.enqueue(req, session, prefix, index);
         return;
     }
     if let ["live", id] = parts.as_slice()
@@ -351,7 +358,7 @@ pub fn serve(
     );
     let server = Arc::new(Server::http(&bind).map_err(|e| anyhow::anyhow!("{e}"))?);
     let pool = Arc::new(Pool {
-        config,
+        resources: assets::Queue::new(capacity, config),
         leases: Default::default(),
         starting: Default::default(),
         spare: Mutex::new(vec![Worker::spawn()?]),

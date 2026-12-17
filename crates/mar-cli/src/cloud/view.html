@@ -141,7 +141,10 @@
       referrerpolicy="no-referrer"
       srcdoc="&lt;!doctype html>&lt;meta http-equiv=&quot;Content-Security-Policy&quot; content=&quot;default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'&quot;>&lt;body>"
     ></iframe>
-    <footer>Клиентский рендер · DOM и стили из MAR <span id="notice"></span></footer>
+    <footer>
+      Клиентский рендер · DOM и стили из MAR <span id="notice"></span
+      ><span id="downloads" role="status"></span>
+    </footer>
     <dialog id="edit">
       <form id="editForm">
         <input id="entry" autocomplete="off" aria-label="Значение поля" /><button>Ввести</button
@@ -219,6 +222,33 @@
         root = doc.documentElement;
       const policy = head.querySelector('meta');
       const assetsWaiting = new WeakMap();
+      const problems = new Set();
+      function failed(key) {
+        problems.add(key);
+        $('downloads').textContent = 'Не загружено ресурсов: ' + problems.size;
+      }
+      function imageChoice(el, row) {
+        let candidates = row.candidates;
+        if (el.parentElement?.localName === 'picture') {
+          for (const child of el.parentElement.children) {
+            if (child === el) break;
+            const source = descriptions.get(ids.get(child));
+            if (
+              !source?.candidates?.length ||
+              (source.media && !surface.contentWindow.matchMedia(source.media).matches)
+            )
+              continue;
+            if (source.mime && !/^image\/(png|avif|webp|jpeg|gif|svg\+xml)$/i.test(source.mime)) continue;
+            candidates = source.candidates;
+            break;
+          }
+        }
+        if (!candidates?.length) return row.image;
+        const width = el.clientWidth || surface.clientWidth;
+        const density = ([, d]) => parseFloat(d) / (d.endsWith('w') ? width : 1);
+        const ordered = candidates.slice().sort((a, b) => density(a) - density(b));
+        return (ordered.find((pair) => density(pair) >= devicePixelRatio) || ordered.at(-1))[0];
+      }
       const images = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
@@ -226,10 +256,17 @@
             const el = entry.target;
             images.unobserve(el);
             const row = assetsWaiting.get(el);
-            if (row)
-              resource(row.image).then((src) => {
-                if (src && descriptions.get(ids.get(el)) === row) el.src = src;
-              });
+            if (!row) continue;
+            const choice = imageChoice(el, row);
+            if (choice == null && !row.embedded) {
+              failed(ids.get(el));
+              continue;
+            }
+            resource(choice).then(async (src) => {
+              if (!src && row.image !== choice) src = await resource(row.image);
+              if (descriptions.get(ids.get(el)) !== row) return;
+              if (src || row.embedded) el.src = src || row.embedded;
+            });
           }
         },
         { root: doc, rootMargin: '320px' },
@@ -258,10 +295,33 @@
                 reader.readAsDataURL(blob);
               });
             })
-            .catch(() => '');
+            .catch(() => '')
+            .then((data) => {
+              if (!data && !signal.aborted) failed(index);
+              return data;
+            });
           resources.set(index, pending);
         }
         return resources.get(index);
+      }
+      async function expandSheets(css, signal, seen = new Set(), depth = 0) {
+        const imports = /@import mar-sheet-(\d+)\s*([^;{}]*);/g;
+        if (signal.aborted || depth >= 4) return css.replace(imports, '');
+        const parts = [];
+        let pos = 0;
+        for (const m of css.matchAll(imports)) {
+          parts.push(css.slice(pos, m.index));
+          pos = m.index + m[0].length;
+          const i = Number(m[1]);
+          if (seen.has(i) || seen.size >= 16) continue;
+          seen.add(i);
+          const sheet = await resource(i);
+          if (signal.aborted) return '';
+          const nested = await expandSheets(sheet, signal, seen, depth + 1);
+          parts.push(m[2].trim() ? '@media ' + m[2] + '{' + nested + '}' : nested);
+        }
+        parts.push(css.slice(pos));
+        return parts.join('');
       }
       async function applyCSS(el, row, inline) {
         const current = () => descriptions.get(ids.get(el)) === row;
@@ -272,6 +332,10 @@
           if (inline) el.setAttribute('style', value);
           else el.textContent = value;
         };
+        if (css.includes('@import mar-sheet-')) {
+          css = await expandSheets(css, requests.signal);
+          if (!current()) return;
+        }
         const pattern = /url\(mar-resource-(\d+)\)/g;
         install(css.replace(pattern, 'none'));
         const refs = [...new Set(Array.from(css.matchAll(pattern), (m) => Number(m[1])))];
@@ -287,6 +351,8 @@
         requests.abort();
         requests = new AbortController();
         resources.clear();
+        problems.clear();
+        $('downloads').textContent = '';
         images.disconnect();
         elements.clear();
         descriptions.clear();
@@ -327,7 +393,8 @@
           else el.setAttribute(name, value);
         }
         if (row.tag === 'style') applyCSS(el, row, false);
-        if (row.tag === 'img' && row.image != null) {
+        if (row.tag === 'style' && row.sheet === null) failed(key);
+        if (row.tag === 'img') {
           assetsWaiting.set(el, row);
           images.observe(el);
         }
@@ -359,8 +426,16 @@
       function reconcile(key, row) {
         if (!row.children) return;
         const parent = elements.get(key);
-        let next = parent === head ? policy.nextSibling : parent.firstChild;
-        for (const child of row.children) {
+        if (row.shadow || parent.shadowRoot) {
+          const shadow = parent.shadowRoot || parent.attachShadow({ mode: 'open' });
+          reconcileChildren(shadow, row.shadow ?? [], null);
+          if (!row.shadow) shadow.appendChild(doc.createElement('slot'));
+        }
+        reconcileChildren(parent, row.children, parent === head ? policy : null);
+      }
+      function reconcileChildren(parent, children, keep) {
+        let next = keep ? keep.nextSibling : parent.firstChild;
+        for (const child of children) {
           const el = elements.get(child);
           if (!el) continue;
           if (next !== el) parent.insertBefore(el, next);

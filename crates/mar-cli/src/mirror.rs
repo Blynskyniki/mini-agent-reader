@@ -4,11 +4,11 @@ use mar_dom::{Document, LocalName, NodeData, NodeId};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const HTML: &str = "html head body main section header footer nav article aside div span p br hr a img picture figure figcaption h1 h2 h3 h4 h5 h6 small strong b em i u del mark sup sub s pre code kbd blockquote time abbr address ul ol li dl dt dd table thead tbody tfoot tr td th caption colgroup col form fieldset legend label button input select option optgroup textarea details summary dialog style";
+const HTML: &str = "html head body slot main section header footer nav article aside div span p br hr a img picture source figure figcaption h1 h2 h3 h4 h5 h6 small strong b em i u del mark sup sub s pre code kbd blockquote time abbr address ul ol li dl dt dd table thead tbody tfoot tr td th caption colgroup col form fieldset legend label button input select option optgroup textarea details summary dialog style";
 const SVG: &str = "svg g path circle rect ellipse line polyline polygon defs lineargradient radialgradient stop clippath title text tspan";
-const ATTR: &str = "class id lang dir style title alt width height role hidden open placeholder disabled readonly multiple selected colspan rowspan span align for tabindex aria-hidden aria-label aria-expanded aria-pressed aria-selected aria-current aria-disabled aria-checked";
+const ATTR: &str = "class id slot lang dir style title alt width height role hidden open placeholder disabled readonly multiple selected colspan rowspan span align for tabindex aria-hidden aria-label aria-expanded aria-pressed aria-selected aria-current aria-disabled aria-checked";
 const SVG_ATTR: &str = "viewBox preserveAspectRatio d x y x1 y1 x2 y2 cx cy r rx ry points fill stroke stroke-width stroke-linecap stroke-linejoin fill-rule clip-rule transform opacity offset stop-color";
-const SKIP: &str = "script meta base iframe frame object embed template noscript source track audio video canvas foreignobject title math portal";
+const SKIP: &str = "script meta base iframe frame object embed template noscript track audio video canvas foreignobject title math portal";
 fn allowed(list: &str, s: &str) -> bool {
     list.split_ascii_whitespace().any(|v| v == s)
 }
@@ -62,8 +62,42 @@ impl Projection<'_> {
                     }
                 }
                 let mut node = json!({"tag":name,"attrs":attrs,"svg":svg});
+                if tag == "slot" {
+                    node["attrs"]["name"] = json!(attr("name"));
+                }
+                // Preserve declarative slots on inert custom-element stand-ins.
+                // Slot children use the same allowlist as the rest of the tree.
+                if name == "div"
+                    && tag.contains('-')
+                    && let Some(fragment) = doc.children(id).find_map(|child| {
+                        let tpl = doc.element(child)?;
+                        let mode = tpl.attr(&LocalName::from("shadowrootmode"))?;
+                        if mode.eq_ignore_ascii_case("open") {
+                            tpl.template_contents
+                        } else {
+                            None
+                        }
+                    })
+                {
+                    let mut shadow = Vec::new();
+                    for child in doc.children(fragment) {
+                        if let Some(k) = self.visit(child, depth + 1, false) {
+                            shadow.push(k)
+                        }
+                        if self.limited {
+                            break;
+                        }
+                    }
+                    node["shadow"] = json!(shadow);
+                }
                 if css {
                     node["sheet"] = json!(attr("href"));
+                    node["attrs"]["media"] = json!(attr("media"));
+                }
+                if matches!(tag, "img" | "source") && !attr("srcset").is_empty() {
+                    node["candidates"] = json!(attr("srcset"));
+                    node["media"] = json!(attr("media"));
+                    node["mime"] = json!(attr("type"));
                 }
                 if tag == "img" {
                     node["image"] = json!(attr("src"));
@@ -144,6 +178,20 @@ pub fn tree(doc: &Document, rows: &[Value], prefix: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn projects_only_open_shadow_templates_with_passive_slot_content() {
+        let doc=mar_dom::parse_html(r#"<x-menu><template shadowrootmode="open"><style>slot{display:none}</style><slot name="panel"></slot><script>BAD</script></template><span slot="panel">Menu</span></x-menu><x-secret><template shadowrootmode="closed">BAD</template></x-secret>"#).document;
+        let data = tree(&doc, &[], "test-");
+        let nodes = data["tree"].as_object().unwrap();
+        assert_eq!(nodes.values().filter(|n| n["shadow"].is_array()).count(), 1);
+        assert!(
+            nodes
+                .values()
+                .any(|n| n["tag"] == "slot" && n["attrs"]["name"] == "panel")
+        );
+        assert!(!data.to_string().contains("BAD"));
+    }
+
     #[test]
     fn only_passive_nodes_and_masked_values_reach_the_wire() {
         let doc = mar_dom::parse_html(

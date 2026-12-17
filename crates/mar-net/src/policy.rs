@@ -107,7 +107,7 @@ fn matches_host(host: &str, pattern: &str) -> bool {
     host == pattern || host.ends_with(&format!(".{pattern}"))
 }
 
-fn reject_if_private(ip: IpAddr) -> Result<(), PolicyError> {
+pub(crate) fn reject_if_private(ip: IpAddr) -> Result<(), PolicyError> {
     let blocked = match ip {
         IpAddr::V4(v4) => {
             v4.is_loopback()
