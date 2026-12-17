@@ -2,7 +2,7 @@ import { read, evaluate, html, certificates, version, createReader, launch } fro
 
 const show = async (label, fn) => {
   try { console.log(`${label.padEnd(24)} ${String(await fn()).slice(0, 88)}`); }
-  catch (e) { console.log(`${label.padEnd(24)} FAILED: ${String(e.message).slice(0, 70)}`); }
+  catch (e) { process.exitCode = 1; console.error(`${label.padEnd(24)} FAILED: ${String(e.message).slice(0, 70)}`); }
 };
 
 await show('version()',        () => version());
@@ -14,8 +14,12 @@ await show('evaluate()',       () => evaluate('https://example.com/', 'document.
 await show('html()',           async () => (await html('https://example.com/')).length + ' bytes');
 // A non-HTML response must be refused, not parsed as text.
 await show('non-html refused', async () => {
-  try { await read('https://httpbin.org/image/png'); return 'NOT REFUSED'; }
-  catch (e) { return 'rejected: ' + e.message.slice(0, 55); }
+  try { await read('https://httpbin.org/image/png'); }
+  catch (e) {
+    if (!e.message.includes('not HTML')) throw e;
+    return 'rejected: ' + e.message.slice(0, 55);
+  }
+  throw new Error('Accepted an image as HTML');
 });
 
 const reader = await createReader({ workers: 2 });
@@ -31,4 +35,3 @@ const mar = await launch();
 await show('launch().wsEndpoint', () => mar.wsEndpoint);
 await show('launch().version',    async () => (await mar.version()).Browser);
 await mar.close();
-process.exit(0);

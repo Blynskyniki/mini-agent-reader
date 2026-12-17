@@ -4,12 +4,11 @@
 // The alternative, publishing one npm package per platform as optional
 // dependencies, means seven packages to keep in step with every release. A
 // download keeps the source of truth in one place: the GitHub release.
-import { createWriteStream, existsSync, mkdirSync, chmodSync, renameSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Extract } from 'node:zlib';
 
 const require = createRequire(import.meta.url);
 const { version, repository } = require('../package.json');
@@ -25,6 +24,8 @@ const TARGETS = {
 };
 
 async function main() {
+  if (process.env.MAR_BINARY) return;
+
   // A local build wins: contributors run from source and must not have it
   // silently replaced by a published binary.
   const local = join(here, '..', '..', 'target', 'release', binaryName());

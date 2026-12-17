@@ -1,6 +1,6 @@
 {
   "name": "mini-agent-reader",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A headless browser that runs JavaScript without a renderer, plus a reader that returns Markdown. Speaks Chrome DevTools Protocol.",
   "type": "module",
   "main": "./lib/index.js",
@@ -17,7 +17,8 @@
   "files": ["lib", "scripts", "README.md"],
   "scripts": {
     "postinstall": "node scripts/install.js",
-    "test": "node --test test/"
+    "test": "node --test test/package.test.mjs",
+    "smoke": "node test/smoke.mjs"
   },
   "engines": { "node": ">=18" },
   "keywords": [

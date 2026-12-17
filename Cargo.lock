@@ -1008,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "mar-cdp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "mar-dom",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "mar-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "mar-dom"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cssparser",
  "html5ever",
@@ -1060,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "mar-extract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mar-dom",
  "serde",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "mar-js"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mar-dom",
  "rquickjs",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "mar-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "encoding_rs",
  "futures-util",

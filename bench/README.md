@@ -71,3 +71,20 @@ The deferred-work case runs Chromium with `--virtual-time-budget`, its own
 mechanism for collapsing timer delays. Without that flag the gap on that row
 would be roughly 400×, which would say more about the flag than about either
 engine.
+
+## MCP workloads
+
+Build with `cargo build --release --features mar-cli/browser-tls` first.
+
+* `python3 bench/agent.py --count 5000` serves a local documentation site,
+  follows a link, checks metadata and delayed content, and repeatedly clicks a
+  button in a new page in the same MCP server. Each evaluation leaves an
+  interval pending. The script samples the server's RSS via `ps` on macOS or
+  Linux. Use `--binary PATH` to compare builds. Private addresses are enabled
+  only for this local fixture.
+* `python3 bench/docs.py` requires `tiktoken` and network access. It follows
+  documentation links on Rust, Python and React, checks a marker in both MCP
+  replies and counts their text tokens with `o200k_base`. Each tool makes its
+  own request. The second may benefit from a warm connection. These numbers
+  exclude the link lookup, JSON-RPC envelope, tool definitions and model output.
+  The script tests the tool path without running a language model.

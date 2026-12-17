@@ -164,7 +164,11 @@ async function waitForPort(url, child, timeoutMs) {
     }
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
-      if (response.ok) return;
+      if (response.ok) {
+        const status = await response.json();
+        if (status.status === 'ok' || status.Browser?.startsWith('mini-agent-reader/')) return;
+      }
+      lastError = 'unexpected response from ' + url;
     } catch (e) {
       lastError = e;
     }
@@ -216,7 +220,12 @@ export async function createReader(options = {}) {
       headers,
       body: JSON.stringify(body),
     });
-    const payload = await response.json();
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new MarError(`Invalid JSON from ${path} (HTTP ${response.status})`);
+    }
     if (!response.ok) throw new MarError(payload.error ?? `HTTP ${response.status}`);
     return payload;
   };
