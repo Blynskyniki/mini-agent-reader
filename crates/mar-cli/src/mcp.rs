@@ -615,6 +615,7 @@ fn tools() -> Vec<Value> {
             "inputSchema":{"type":"object","required":["op"],"additionalProperties":false,"properties":{
                 "op":{"type":"string","enum":["open","tabs","switch","close","snapshot","find","act","extract"]},
                 "url":url_property(),"new_tab":{"type":"boolean"},"tab":{"type":"integer"},"full":{"type":"boolean"},"viewport":{"type":"boolean","description":"Only elements intersecting the viewer or estimated viewport"},
+                "no_js":{"type":"boolean","description":"Open only. Skip page scripts for read-only inspection. To act, reopen the URL without no_js and obtain new refs."},
                 "compact":{"type":"boolean","description":"Use [ref, role, name, optional properties] rows. Omitted resync/truncated mean false. Keep location on open or navigation."},
                 "limit":{"type":"integer"},"offset":{"type":"integer"},"revision":{"type":"integer"},"region":{"type":"string"},"query":{"type":"string"},
                 "actions":{"type":"array","maxItems":32,"items":{"type":"object","required":["type"],"properties":{

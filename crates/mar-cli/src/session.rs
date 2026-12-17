@@ -22,10 +22,18 @@ pub struct Session {
     generation: u64,
     instance: String,
     profile: stream::Profile,
-    suspended: Vec<(u64, String)>,
+    suspended: Vec<SavedTab>,
+}
+
+#[derive(Clone)]
+struct SavedTab {
+    id: u64,
+    url: String,
+    read_only: bool,
 }
 struct Tab {
     page: LivePage,
+    read_only: bool,
     url: Url,
     prefix: String,
     revision: u64,
@@ -146,7 +154,11 @@ impl Session {
             self.suspended = self
                 .tabs
                 .iter()
-                .map(|(id, t)| (*id, t.url.to_string()))
+                .map(|(&id, t)| SavedTab {
+                    id,
+                    url: t.url.to_string(),
+                    read_only: t.read_only,
+                })
                 .collect();
             self.tabs.clear();
             return Ok(
@@ -156,9 +168,9 @@ impl Session {
         if op == "restore" {
             ensure!(!self.suspended.is_empty(), "not suspended");
             let active = self.active;
-            while let Some((id, url)) = self.suspended.last().cloned() {
-                self.active = id;
-                let result = self.navigate(client, options, Navigation::get(url), false);
+            while let Some(saved) = self.suspended.last().cloned() {
+                self.active = saved.id;
+                let result = self.open(client, options, saved.url, false, saved.read_only);
                 self.active = active;
                 result?;
                 self.suspended.pop();
@@ -169,10 +181,14 @@ impl Session {
         ensure!(self.suspended.is_empty(), "suspended; restore first");
         match op {
             "open" => {
-                let nav = Navigation::get(param(cmd, "url")?);
+                let url = param(cmd, "url")?.to_owned();
+                let read_only = match cmd.get("no_js") {
+                    None => false,
+                    Some(flag) => flag.as_bool().context("no_js must be a boolean")?,
+                };
                 let new = cmd["new_tab"].as_bool().unwrap_or(false) || self.tabs.is_empty();
                 ensure!(!new || self.tabs.len() < MAX_TABS, "tab limit");
-                self.navigate(client, options, nav, new)?;
+                self.open(client, options, url, new, read_only)?;
             }
             "tabs" => {
                 return Ok(
@@ -212,6 +228,9 @@ impl Session {
                     &tab.prefix,
                     cmd["window"].as_u64().unwrap_or(0) as usize,
                 );
+                if tab.read_only {
+                    view["read_only"] = json!(true);
+                }
                 if tab.truncated {
                     view["notice"] =
                         json!("Достигнут лимит рендера. Часть страницы может отсутствовать.");
@@ -248,6 +267,10 @@ impl Session {
             return tab.snapshot(id, cmd);
         }
         ensure!(options.javascript, "actions disabled by --no-js");
+        ensure!(
+            !tab.read_only,
+            "READ_ONLY: open the URL again without no_js and use fresh refs"
+        );
         self.perform(client, options, cmd)
     }
 
@@ -326,6 +349,21 @@ impl Session {
         ))
     }
 
+    // A caller can restrict one navigation, never override service policy.
+    // Reopening is explicit because it issues a new request and replaces refs.
+    fn open(
+        &mut self,
+        client: &HttpClient,
+        options: &RenderOptions,
+        url: String,
+        new: bool,
+        read_only: bool,
+    ) -> Result<()> {
+        let mut settings = options.clone();
+        settings.javascript &= !read_only;
+        self.navigate(client, &settings, Navigation::get(url), new)
+    }
+
     fn navigate(
         &mut self,
         client: &HttpClient,
@@ -344,6 +382,7 @@ impl Session {
             self.generation += 1;
             let mut tab = Tab {
                 page,
+                read_only: !options.javascript,
                 url: loaded.url,
                 prefix: format!("{}d{}-", self.instance, self.generation),
                 revision: 0,
@@ -541,6 +580,9 @@ impl Tab {
         let next = more.then_some(offset.saturating_add(rows.len()));
         let mut output = json!({"tab":id,"url":self.url.as_str(),"status":self.status,"title":self.title,"revision":self.revision,
             "elements":rows,"next":next,"truncated":self.truncated||self.rows.len()>=10000});
+        if self.read_only {
+            output["read_only"] = json!(true);
+        }
         if visible.is_some() {
             output["viewport_source"] = json!(if cmd.get("_visible").is_some() {
                 "viewer"
@@ -566,7 +608,7 @@ impl Tab {
                     return Ok(json!({"found":true}));
                 }
                 ensure!(started.elapsed() < timeout, "condition not met");
-                self.page.settle_turn();
+                self.truncated |= self.page.settle_turn();
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
@@ -578,7 +620,8 @@ impl Tab {
             self.cursor = Some(name.into());
         }
         let result = eval(&mut self.page, &format!("__marAgent.act({local})"))?;
-        self.truncated = self.page.settle_turn();
+        // A later click cannot recover a script skipped during navigation.
+        self.truncated |= self.page.settle_turn();
         Ok(result)
     }
     fn frame(&mut self) -> Result<Value> {

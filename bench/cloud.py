@@ -276,6 +276,46 @@ def main():
                 api(paths[0], {"op": "suspend"})
                 restored = api(paths[0], {"op": "restore"})
                 assert "2/true/true" in str(restored), restored
+                # Read-only belongs to the tab, including through suspend/restore.
+                open_args = {
+                    "op": "open",
+                    "url": url + "reading",
+                    "no_js": True,
+                    "new_tab": True,
+                    "compact": True,
+                }
+                raw = rpc_http(
+                    "tools/call", {"name": "browser", "arguments": open_args}
+                )
+                reading = json.loads(raw["result"]["content"][0]["text"])
+                assert reading["read_only"] and reading["elements"][0][2] == "Source", (
+                    reading
+                )
+                blocked = {
+                    "op": "act",
+                    "actions": [{"type": "click", "ref": reading["elements"][0][0]}],
+                }
+                expect(422, paths[0], blocked)
+                previous = api(paths[0], {"op": "switch", "tab": geometry["tab"]})
+                assert not previous.get("read_only")
+                api(paths[0], {"op": "switch", "tab": reading["tab"]})
+                api(paths[0], {"op": "suspend"})
+                resumed = api(paths[0], {"op": "restore"})
+                assert (
+                    resumed["read_only"] and resumed["elements"][0]["name"] == "Source"
+                )
+                active = api(paths[0], {"op": "open", "url": url + "reading"})
+                assert (
+                    not active.get("read_only")
+                    and active["elements"][0]["name"] == "Interactive"
+                )
+                assert active["elements"][0]["ref"] != reading["elements"][0][0]
+                assert (
+                    "STALE_REF"
+                    in rpc_http(
+                        "tools/call", {"name": "browser", "arguments": blocked}
+                    )["result"]["content"][0]["text"]
+                )
                 api(paths[0], {"op": "pause"})
                 expect(409, paths[0], act)
                 api(paths[0], {"op": "resume"})

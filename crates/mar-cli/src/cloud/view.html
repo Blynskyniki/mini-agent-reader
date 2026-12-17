@@ -527,6 +527,7 @@
         'click',
         (e) => {
           e.preventDefault();
+          if (meta.read_only) return showHint('Режим чтения. Откройте страницу заново с JavaScript.');
           if (!owns || paused) return showHint(accessHint);
           const target =
             e.target.closest(
@@ -564,7 +565,7 @@
       doc.addEventListener(
         'wheel',
         (e) => {
-          if (owns && !paused) {
+          if (owns && !paused && !meta.read_only) {
             e.preventDefault();
             act({ type: 'scroll', dy: Math.round(e.deltaY) });
           }
@@ -657,6 +658,7 @@
           $('notice').textContent = meta.notice || 'Последняя команда · ' + (meta.action || '—');
           draw(msg);
           if (moved && meta.windows > 1) surface.contentWindow.scrollTo(0, 0);
+          if (meta.read_only) $('notice').textContent += ' · Только чтение без JavaScript';
           if (meta.limited) $('notice').textContent = 'Страница показана частично';
         }
         if (queued) {
@@ -675,7 +677,7 @@
         send({ op: 'open', url: $('address').value });
       };
       function act(action) {
-        if (owns && !paused) send({ op: 'act', revision: meta.revision, actions: [action] });
+        if (owns && !paused && !meta.read_only) send({ op: 'act', revision: meta.revision, actions: [action] });
       }
     });
   </script>

@@ -72,6 +72,15 @@ class Site(BaseHTTPRequestHandler):
                 new ResizeObserver(([e])=>{resized=e.contentRect.width===80;update()}).observe(item);
                 new IntersectionObserver(([e])=>{visible=e.isIntersecting;update()}).observe(item);
               </script></body>""")
+        elif self.path == "/reading":
+            self.wfile.write(b"""<body><button>Source</button>
+              <script>document.querySelector('button').textContent='Interactive'</script></body>""")
+        elif self.path == "/partial":
+            self.wfile.write(
+                b'<button onclick="this.textContent=42">Change</button><script defer src="/late.js"></script>'
+            )
+        elif self.path == "/late.js":
+            time.sleep(2)
         elif self.path == "/queue":
             self.server.tenth = threading.Event()
             page = "<h1></h1>" + "".join(
@@ -126,6 +135,27 @@ def check_stream(binary, url, site):
     )
     final = events[-1][0]["markdown"]
     assert "BLOCKING" in final and "DEFERRED" in final
+
+
+def check_partial(binary, url):
+    from unittest.mock import patch
+
+    from agent import session
+
+    with (
+        patch.dict("os.environ", MAR_TIMEOUT_MS="800"),
+        session(binary, "--allow-private") as (_, call),
+    ):
+        opened = json.loads(call("browser", url + "partial", op="open"))
+        assert opened["truncated"], opened
+        ref = opened["elements"][0]["ref"]
+        delta = json.loads(
+            call("browser", None, op="act", actions=[{"type": "click", "ref": ref}])
+        )
+        assert delta["changed"][0]["name"] == "42" and delta["truncated"], delta
+        assert json.loads(call("browser", None, op="snapshot", compact=True))[
+            "truncated"
+        ]
 
 
 def check_actions(binary, url):
@@ -234,4 +264,5 @@ if __name__ == "__main__":
         url = f"http://127.0.0.1:{site.server_port}/"
         check_stream(binary, url, site)
         check_actions(binary, url)
+        check_partial(binary, url)
         site.shutdown()
