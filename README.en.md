@@ -126,6 +126,8 @@ and consent dialogs removed, since a cookie banner is text a browser shows and a
 reader never wants — and compared. A page "reads" at 60% of Chrome's text or
 more.
 
+The table below is from September 2026. In the [17 December run](bench/2026-12-17.md), Chrome read 297 of 453 pages. Of those, the `browser-tls` build read 236 (79.5%) and rustls read 230 (77.4%).
+
 | | reads | of what Chrome read |
 |---|---|---|
 | Chrome | 336 / 453 | — |

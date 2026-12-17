@@ -15,7 +15,8 @@ and a set of client-rendered applications. Sites behind a bot check are kept on
 purpose — they are the honest hard cases — but a host that resolved to nothing
 for either engine is not a measurement of anything and was dropped.
 """
-import argparse, json, re, statistics, subprocess, sys, time
+import argparse, json, re, statistics, subprocess, sys, tempfile, time
+from threading import Event, Thread
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
@@ -135,17 +136,18 @@ def chrome_one(chrome, url, budget_ms):
     ms = round((time.perf_counter() - started) * 1000)
     return {"text": len(visible_text(out.decode("utf-8", "replace"))) if ok else 0, "ms": ms, "ok": ok}
 
-def mar_pass(binary, urls, timeout_ms, concurrency, extra):
-    """One `mar scrape --shape html` over the corpus, streamed: a corpus of
-    settled documents with bundles inlined runs to hundreds of megabytes."""
-    cmd = [str(binary), "scrape", "-q", "--shape", "html", "--timeout-ms", str(timeout_ms),
-           "-c", str(concurrency), *extra, "-"]
-    started = time.perf_counter()
-    records = {}
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    proc.stdin.write("\n".join(urls).encode())
-    proc.stdin.close()
-    for raw in proc.stdout:
+def stop_stalled_process(proc, progress, seconds):
+    while progress.wait(seconds):
+        progress.clear()
+        if proc.poll() is not None:
+            return
+    if proc.poll() is None:
+        print(f"  no mar records for {seconds}s, stopping the stalled batch", flush=True)
+        proc.kill()
+
+
+def collect_records(stream, records, progress, total, started):
+    for raw in stream:
         raw = raw.strip()
         if not raw:
             continue
@@ -158,10 +160,39 @@ def mar_pass(binary, urls, timeout_ms, concurrency, extra):
         if "html" in obj:
             obj["text"] = len(visible_text(obj.pop("html")))
         records[obj["url"]] = obj
+        progress.set()
         if len(records) % 50 == 0:
-            print(f"  {len(records)}/{len(urls)} {time.perf_counter()-started:.0f}s", flush=True)
-    err = proc.stderr.read().decode("utf-8", "replace")
-    rc = proc.wait()
+            print(f"  {len(records)}/{total} {time.perf_counter()-started:.0f}s", flush=True)
+
+
+def mar_pass(binary, urls, timeout_ms, concurrency, extra):
+    """One `mar scrape --shape html` over the corpus, streamed: a corpus of
+    settled documents with bundles inlined runs to hundreds of megabytes."""
+    cmd = [str(binary), "scrape", "-q", "--shape", "html", "--timeout-ms", str(timeout_ms),
+           "-c", str(concurrency), *extra, "-"]
+    started = time.perf_counter()
+    records = {}
+    progress = Event()
+    # Do not let a full stderr pipe block a worker while we read stdout.
+    with tempfile.TemporaryFile() as log, subprocess.Popen(
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log
+    ) as proc:
+        watchdog = Thread(target=stop_stalled_process,
+                          args=(proc, progress, max(60, 4 * timeout_ms / 1000)), daemon=True)
+        watchdog.start()
+        try:
+            with proc.stdin:
+                proc.stdin.write("\n".join(urls).encode())
+            collect_records(proc.stdout, records, progress, len(urls), started)
+            rc = proc.wait()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            progress.set()
+            watchdog.join()
+        log.seek(0)
+        err = log.read().decode("utf-8", "replace")
     print(f"  [mar] {len(records)}/{len(urls)} in {time.perf_counter()-started:.0f}s, exit {rc}", flush=True)
     if "panicked" in err:
         print("  " + err[err.find("panicked"):][:400], flush=True)
@@ -219,6 +250,12 @@ def main():
               f"in {time.perf_counter()-started:.0f}s; {len(hung)} retried alone", flush=True)
     else:
         print("  no Chrome column: reporting absolute mar text counts only", flush=True)
+
+    if args.chrome and not args.chrome_from:
+        # Keep a reusable reference even if the subsequent batch fails.
+        reference = Path(args.out).with_suffix(".chrome.json")
+        reference.write_text(json.dumps({"chrome": chrome}, ensure_ascii=False))
+        print(f"  [chrome] saved reference to {reference}", flush=True)
 
     records = mar_pass(args.binary, urls, args.timeout_ms, args.concurrency, args.extra)
     rows = []

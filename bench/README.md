@@ -93,3 +93,10 @@ Run `python3 bench/gaps.py bench/corpus_results.json` after a paired run to
 group misses and inspect the text counts for every URL. A script error is a
 diagnostic signal, not proof of why content is missing. Without a Chrome
 column, `corpus.py` reports absolute counts using a 400-character cutoff.
+
+The Chrome phase saves a reusable `*.chrome.json` reference before starting
+`mar`. A stalled mar batch is stopped after four page budgets without a
+record (minimum 60 s). A missing URL or non-zero exit fails the measurement.
+Run `python3 bench/test_corpus.py` for the offline harness checks.
+
+See [17 December measurements](2026-12-17.md) for the 0.2.0 evaluation.
