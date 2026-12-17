@@ -187,6 +187,9 @@ fn respond(
         }
         _ => anyhow::bail!("unknown viewer command"),
     }
+    if *owns {
+        slot.last = std::time::Instant::now();
+    }
     let mut answer =
         json!({"canControl":control,"owns":owns,"human":slot.human,"paused":slot.paused});
     if previous["sequence"] != slot.sequence {

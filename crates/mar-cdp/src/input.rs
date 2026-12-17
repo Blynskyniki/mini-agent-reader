@@ -59,6 +59,7 @@ fn call(target: &mut Target, expression: &str) -> Result<Value, String> {
         .page
         .as_mut()
         .ok_or_else(|| "no page: navigate first".to_owned())?;
+    page.begin_turn();
     let json = page.eval_json(expression)?;
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }

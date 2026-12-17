@@ -19,7 +19,7 @@ use std::time::Duration;
 #[derive(Parser)]
 #[command(
     name = "mar",
-    about = "A headless browser for reading pages, without the renderer",
+    about = "Stream Markdown, drive live tabs and inspect a schematic viewport",
     version
 )]
 struct Cli {

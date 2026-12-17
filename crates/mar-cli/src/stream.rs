@@ -79,12 +79,13 @@ impl Loader<'_> {
             std::mem::swap(doc, &mut page.document().borrow_mut());
         } else {
             let net = PageNetwork::new(self.client.clone(), &self.url);
-            let mut page = Page::with_document(
-                std::mem::take(doc),
-                self.url.clone(),
-                self.options.limits.clone(),
-                net,
-            )?;
+            let mut limits = self.options.limits.clone();
+            limits.wall_ms = self
+                .deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .max(100) as u64;
+            let mut page = Page::with_document(std::mem::take(doc), self.url.clone(), limits, net)?;
             {
                 let mut s = page.state().borrow_mut();
                 if let Some((profile, id)) = self.profile {
@@ -107,7 +108,9 @@ impl Loader<'_> {
                 }
             }
             page.enable_layout().map_err(anyhow::Error::msg)?;
-            page.eval_script(include_str!("agent.js"), "mar:agent");
+            if self.profile.is_some() {
+                page.eval_script(include_str!("agent.js"), "mar:agent");
+            }
             self.page = Some(page);
         }
         Ok(self.page.as_mut().expect("installed above"))
@@ -129,6 +132,10 @@ impl Loader<'_> {
     }
 
     fn discover(&mut self, doc: &mut Document, id: NodeId) -> Result<()> {
+        if Instant::now() >= self.deadline {
+            self.limited = true;
+            return Ok(());
+        }
         if !self.options.javascript {
             return Ok(());
         }
@@ -176,7 +183,7 @@ impl Loader<'_> {
                     .map(|r| r.body);
                 let _ = tx.send(result);
             };
-            if (asynchronous || defer) && self.external <= 8 {
+            if self.external <= 8 {
                 std::thread::spawn(fetch);
             } else {
                 fetch();
@@ -330,16 +337,22 @@ pub fn load(
         }
     }
     let mut doc = parser.finish();
+    if !loader.deferred.is_empty() || !loader.asynchronous.is_empty() {
+        let page = loader.runtime(&mut doc)?;
+        page.state().borrow_mut().ready_state = "interactive";
+        std::mem::swap(&mut doc, &mut page.document().borrow_mut());
+    }
     for script in std::mem::take(&mut loader.deferred) {
         loader.execute(&mut doc, script)?;
     }
     for script in std::mem::take(&mut loader.asynchronous) {
         loader.execute(&mut doc, script)?;
     }
-    let interactive = emit.is_none();
+    let interactive = profile.is_some();
     if interactive || loader.page.is_some() {
         let page = loader.runtime(&mut doc)?;
         let limited = page.document_ready();
+        page.state().borrow_mut().limits.wall_ms = options.limits.wall_ms;
         loader.limited |= limited;
     }
     let output = if interactive {

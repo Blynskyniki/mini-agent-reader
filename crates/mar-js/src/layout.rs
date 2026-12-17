@@ -171,3 +171,36 @@ pub fn layout(json: String) -> String {
         .and_then(|boxes| serde_json::to_string(&boxes).ok())
         .unwrap_or_else(|| "[]".into())
 }
+
+/// Lazy single-face metrics. No font scan at startup, and no path or font
+/// bytes from the page. A missing glyph gets a conservative estimated advance.
+pub fn measure(text: String, px: f32) -> f32 {
+    use skrifa::{FontRef, MetadataProvider, instance::LocationRef};
+    use std::sync::OnceLock;
+    static FONT: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    let bytes = FONT.get_or_init(|| {
+        if let Some(path) = std::env::var_os("MAR_FONT") {
+            return std::fs::read(path).ok();
+        }
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+        ]
+        .iter()
+        .find_map(|p| std::fs::read(p).ok())
+    });
+    let px = px.clamp(1., 500.);
+    let Some(font) = bytes.as_deref().and_then(|b| FontRef::new(b).ok()) else {
+        return text.chars().count() as f32 * px * 0.6;
+    };
+    let map = font.charmap();
+    let metrics = font.glyph_metrics(skrifa::instance::Size::new(px), LocationRef::default());
+    text.chars()
+        .map(|ch| {
+            map.map(ch)
+                .and_then(|g| metrics.advance_width(g))
+                .unwrap_or(px * 0.6)
+        })
+        .sum()
+}

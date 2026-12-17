@@ -9,6 +9,7 @@
   const native = __mar;
   delete globalThis.__mar;
   globalThis.__marSolve=native.layout;
+  globalThis.__marMeasure=native.measure;
   globalThis.__marEpoch=native.epoch;
 
   const NodeProto = Node.prototype;
@@ -4519,8 +4520,9 @@
       textRendering: 'auto', globalAlpha: 1, globalCompositeOperation: 'source-over',
       imageSmoothingEnabled: true, imageSmoothingQuality: 'low', filter: 'none',
       shadowBlur: 0, shadowColor: 'rgba(0, 0, 0, 0)', shadowOffsetX: 0, shadowOffsetY: 0,
-      measureText: (text) => {
-        const width = String(text).length * 6;
+      measureText(text) {
+        const px = parseFloat(String(this.font).match(/[0-9.]+px/)?.[0]) || 10;
+        const width = native.measure(String(text).slice(0, 65536), px);
         return {
           width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
           actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,

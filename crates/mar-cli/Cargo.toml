@@ -32,3 +32,6 @@ tungstenite.workspace = true
 getrandom = "0.4"
 resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }
 encoding_rs.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

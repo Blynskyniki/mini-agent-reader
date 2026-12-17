@@ -1,65 +1,318 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MAR · Live View</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#101721;color:#f0f6ff;font:15px system-ui}main{max-width:1340px;margin:auto;padding:20px}header,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}strong{letter-spacing:.14em}small,footer{color:#aac0d7}#status{color:#68e0b0;margin-right:auto}button,input{padding:10px 14px;border:1px solid #44576d;border-radius:8px;color:inherit;background:#203044}button{cursor:pointer}button:disabled{opacity:.5}#take{background:#75e6b9;color:#10271f}form{display:flex;gap:8px;margin:12px 0}input{flex:1;min-width:0}canvas{width:100%;display:block;background:white;border-radius:10px;margin:14px 0;outline-color:#65dba4}footer{font-size:13px}#notice{color:#ffc57b}
-</style>
-<main><header><strong>MAR</strong><small>LIVE VIEW</small><span id="status">Подключение…</span><button hidden id="pause">Пауза</button><button hidden id="take">Взять управление</button></header>
-<form hidden id="navigation"><input id="address" type="url" required placeholder="https://"><button>Открыть</button></form>
-<canvas tabindex="0" width="1280" height="800"></canvas>
-<footer>Схематический вид страницы · 1280 × 800 · Нажмите на поле для ввода текста <span id="notice"></span></footer></main>
-<script>
-const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
-const [id,token]=location.hash.slice(1).split('/');
-const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/live/'+id,'mar.'+token);
-let nodes=[],meta={},owns=false,paused=false,timer,busy=false;
-function send(cmd){
- if(busy||ws.readyState!==1)return;
- busy=true;clearTimeout(timer);ws.send(JSON.stringify(cmd));
-}
-function draw(){
- ctx.fillStyle='white';ctx.fillRect(0,0,1280,800);
- for(const n of nodes){
-  let {x,y,w,h,tag,text,bg,fg}=n;
-  const control=['button','input','textarea','select'].includes(tag);
-  ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
-  if(bg||control){ctx.fillStyle=control?'#e7f0ff':'transparent';if(bg)ctx.fillStyle=bg;ctx.fillRect(x,y,w,h)}
-  if(control){ctx.strokeStyle='#71859c';ctx.strokeRect(x,y,w,h)}
-  ctx.font=tag==='h1'?'bold 30px system-ui':'16px system-ui';ctx.textBaseline='top';
-  ctx.fillStyle='#192940';if(fg)ctx.fillStyle=fg;ctx.fillText(text,x+4,y+4,Math.max(1,w-8));ctx.restore();
- }
- const n=nodes.find(n=>meta.prefix+n.id===meta.cursor);
- if(n){ctx.strokeStyle='#0568eb';ctx.lineWidth=2;ctx.strokeRect(n.x,n.y,n.w,n.h);ctx.beginPath();ctx.arc(n.x+n.w-6,n.y+6,5,0,Math.PI*2);ctx.fillStyle='#0568eb';ctx.fill()}
-}
-ws.onopen=()=>send({op:'poll'});
-ws.onclose=()=>{$('status').textContent='Соединение закрыто'};
-ws.onmessage=event=>{
- busy=false;const msg=JSON.parse(event.data);
- if(msg.expired){ws.close();return}
- if(msg.error)$('notice').textContent=msg.error;
- if('owns' in msg){
-  owns=msg.owns;paused=msg.paused;
-  $('status').textContent=paused?'Пауза':owns?'Вы управляете':msg.human?'Управляет пользователь':'Управляет агент';
-  $('take').hidden=!msg.canControl;$('take').textContent=owns?'Вернуть агенту':'Взять управление';
-  $('pause').hidden=!owns;$('pause').textContent=paused?'Продолжить':'Пауза';
-  $('navigation').style.display=owns?'flex':'none';
- }
- if(msg.patch){$('notice').textContent='';meta=msg.meta;nodes.length=msg.count;for(const [i,n] of msg.patch)nodes[i]=n;draw()}
- timer=setTimeout(()=>send({op:'poll'}),document.hidden?3000:owns?100:350);
-};
-$('take').onclick=()=>send({op:owns?'release':'take'});
-$('pause').onclick=()=>send({op:paused?'resume':'pause'});
-$('navigation').onsubmit=e=>{e.preventDefault();send({op:'open',url:$('address').value})};
-function act(action){if(owns&&!paused)send({op:'act',revision:meta.revision,actions:[action]})}
-canvas.onclick=e=>{
- if(!owns)return;
- const x=e.offsetX*1280/canvas.clientWidth,y=e.offsetY*800/canvas.clientHeight;
- const n=nodes.slice().reverse().find(n=>x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h&&n.action);
- if(!n)return;
- const ref=meta.prefix+n.id;
- if(['input','textarea','select'].includes(n.tag)&&!['checkbox','radio','password'].includes(n.type)){
-  const value=prompt('Значение поля');if(value!==null)act({type:n.tag==='select'?'select':'fill',ref,value});
- }else act({type:'click',ref});
-};
-canvas.onwheel=e=>{if(owns){e.preventDefault();act({type:'scroll',dy:e.deltaY})}};
-canvas.onkeydown=e=>{if(owns&&['Enter','Backspace','Escape'].includes(e.key)){e.preventDefault();act({type:'press',key:e.key})}};
-</script></html>
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MAR · Live View</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #101721;
+      color: #f0f6ff;
+      font: 15px system-ui;
+    }
+    main {
+      max-width: 1340px;
+      margin: auto;
+      padding: 20px;
+    }
+    header,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    strong {
+      letter-spacing: 0.14em;
+    }
+    small,
+    footer {
+      color: #aac0d7;
+    }
+    #status {
+      color: #68e0b0;
+      margin-right: auto;
+    }
+    button,
+    input {
+      padding: 10px 14px;
+      border: 1px solid #44576d;
+      border-radius: 8px;
+      color: inherit;
+      background: #203044;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    #take {
+      background: #75e6b9;
+      color: #10271f;
+    }
+    form {
+      display: flex;
+      gap: 8px;
+      margin: 12px 0;
+    }
+    input {
+      flex: 1;
+      min-width: 0;
+    }
+    canvas {
+      width: 100%;
+      display: block;
+      background: white;
+      border-radius: 10px;
+      margin: 14px 0;
+      outline-color: #65dba4;
+    }
+    footer {
+      font-size: 13px;
+    }
+    #notice {
+      color: #ffc57b;
+    }
+    nav {
+      display: flex;
+      gap: 6px;
+      overflow: auto;
+      margin-top: 12px;
+    }
+    nav button {
+      max-width: 300px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    nav button.current {
+      border-color: #75e6b9;
+    }
+    nav button:disabled {
+      opacity: 1;
+    }
+    dialog {
+      border: none;
+      border-radius: 12px;
+      background: #1a293d;
+      color: white;
+    }
+    dialog::backdrop {
+      background: #0b1528aa;
+    }
+    form[hidden] {
+      display: none;
+    }
+  </style>
+  <main>
+    <header>
+      <strong>MAR</strong><small>LIVE VIEW</small><span id="status">Подключение…</span
+      ><button hidden id="pause">Пауза</button><button hidden id="take">Взять управление</button>
+    </header>
+    <nav id="tabs"></nav>
+    <form hidden id="navigation">
+      <input id="address" type="url" required placeholder="https://" /><button>Открыть</button>
+    </form>
+    <canvas tabindex="0" width="1280" height="800"></canvas>
+    <footer>
+      Схематический вид страницы · 1280 × 800 · Нажмите на поле для ввода текста <span id="notice"></span>
+    </footer>
+    <dialog id="edit">
+      <form id="editForm">
+        <input id="entry" autocomplete="off" aria-label="Значение поля" /><button>Ввести</button
+        ><button type="button" id="cancel">Отмена</button>
+      </form>
+    </dialog>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      canvas = document.querySelector('canvas'),
+      ctx = canvas.getContext('2d');
+    const [id, token] = location.hash.slice(1).split('/');
+    const ws = new WebSocket(
+      (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/live/' + id,
+      'mar.' + token,
+    );
+    let nodes = [],
+      meta = {},
+      owns = false,
+      paused = false,
+      timer,
+      busy = false,
+      editing,
+      queued;
+    function showTabs() {
+      $('tabs').replaceChildren(
+        ...(meta.tabs || []).map((t) => {
+          const button = document.createElement('button');
+          button.textContent = t.title || t.origin;
+          button.title = t.origin;
+          button.disabled = !owns;
+          if (t.id === meta.active) button.className = 'current';
+          button.onclick = () => send({ op: 'switch', tab: t.id });
+          return button;
+        }),
+      );
+    }
+    $('cancel').onclick = () => $('edit').close();
+    $('editForm').onsubmit = (e) => {
+      e.preventDefault();
+      if (editing) act({ ...editing, value: $('entry').value });
+      $('edit').close();
+    };
+    $('edit').onclose = () => {
+      $('entry').value = '';
+      editing = null;
+    };
+    function send(cmd) {
+      if (ws.readyState !== 1) return;
+      if (busy) {
+        if (cmd.op !== 'poll') {
+          if (queued) {
+            $('notice').textContent = 'Дождитесь ответа страницы';
+            return;
+          }
+          queued = cmd;
+        }
+        return;
+      }
+      busy = true;
+      clearTimeout(timer);
+      ws.send(JSON.stringify(cmd));
+    }
+    function draw() {
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, 1280, 800);
+      for (const n of nodes) {
+        let { x, y, w, h, tag, text, bg, fg } = n;
+        const control = ['button', 'input', 'textarea', 'select'].includes(tag);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.clip();
+        if (bg || control) {
+          ctx.fillStyle = control ? '#e7f0ff' : 'transparent';
+          if (bg) ctx.fillStyle = bg;
+          ctx.fillRect(x, y, w, h);
+        }
+        if (control) {
+          ctx.strokeStyle = '#71859c';
+          ctx.strokeRect(x, y, w, h);
+        }
+        ctx.font = tag === 'h1' ? 'bold 30px system-ui' : '16px system-ui';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#192940';
+        if (fg) ctx.fillStyle = fg;
+        ctx.fillText(text, x + 4, y + 4, Math.max(1, w - 8));
+        ctx.restore();
+      }
+      const n = nodes.find((n) => meta.prefix + n.id === meta.cursor);
+      if (n) {
+        ctx.strokeStyle = '#0568eb';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(n.x, n.y, n.w, n.h);
+        ctx.beginPath();
+        ctx.arc(n.x + n.w - 6, n.y + 6, 5, 0, Math.PI * 2);
+        ctx.fillStyle = '#0568eb';
+        ctx.fill();
+      }
+    }
+    ws.onopen = () => send({ op: 'poll' });
+    ws.onclose = () => {
+      nodes = [];
+      meta = {};
+      draw();
+      showTabs();
+      $('take').hidden = true;
+      $('pause').hidden = true;
+      $('navigation').style.display = 'none';
+      $('status').textContent = 'Соединение закрыто';
+    };
+    ws.onmessage = (event) => {
+      busy = false;
+      const msg = JSON.parse(event.data);
+      if (msg.expired) {
+        ws.close();
+        return;
+      }
+      if (msg.error) $('notice').textContent = msg.error;
+      if ('owns' in msg) {
+        const changed = owns !== msg.owns;
+        owns = msg.owns;
+        paused = msg.paused;
+        if (changed) showTabs();
+        $('status').textContent = paused
+          ? 'Пауза'
+          : owns
+            ? 'Вы управляете'
+            : msg.human
+              ? 'Управляет пользователь'
+              : 'Управляет агент';
+        $('take').hidden = !msg.canControl;
+        $('take').textContent = owns ? 'Вернуть агенту' : 'Взять управление';
+        $('pause').hidden = !owns;
+        $('pause').textContent = paused ? 'Продолжить' : 'Пауза';
+        $('navigation').style.display = owns ? 'flex' : 'none';
+      }
+      if (msg.patch) {
+        meta = msg.meta;
+        showTabs();
+        $('notice').textContent = meta.notice || 'Последняя команда · ' + (meta.action || '—');
+        nodes.length = msg.count;
+        for (const [i, n] of msg.patch) nodes[i] = n;
+        draw();
+      }
+      if (queued) {
+        const next = queued;
+        queued = null;
+        send(next);
+        return;
+      }
+      timer = setTimeout(() => send({ op: 'poll' }), document.hidden ? 3000 : owns ? 100 : 350);
+    };
+    $('take').onclick = () => send({ op: owns ? 'release' : 'take' });
+    $('pause').onclick = () => send({ op: paused ? 'resume' : 'pause' });
+    $('navigation').onsubmit = (e) => {
+      e.preventDefault();
+      send({ op: 'open', url: $('address').value });
+    };
+    function act(action) {
+      if (owns && !paused) send({ op: 'act', revision: meta.revision, actions: [action] });
+    }
+    canvas.onclick = (e) => {
+      if (!owns) return;
+      const x = (e.offsetX * 1280) / canvas.clientWidth,
+        y = (e.offsetY * 800) / canvas.clientHeight;
+      const n = nodes
+        .slice()
+        .reverse()
+        .find((n) => x >= n.x && x < n.x + n.w && y >= n.y && y < n.y + n.h && n.action);
+      if (!n) return;
+      const ref = meta.prefix + n.id;
+      if (
+        ['input', 'textarea', 'select'].includes(n.tag) &&
+        !['checkbox', 'radio', 'submit', 'button'].includes(n.type)
+      ) {
+        editing = { type: n.tag === 'select' ? 'select' : 'fill', ref };
+        $('entry').type = n.type === 'password' ? 'password' : 'text';
+        $('edit').showModal();
+        $('entry').focus();
+      } else act({ type: 'click', ref });
+    };
+    canvas.onwheel = (e) => {
+      if (owns) {
+        e.preventDefault();
+        act({ type: 'scroll', dy: e.deltaY });
+      }
+    };
+    canvas.onkeydown = (e) => {
+      if (owns && ['Enter', 'Backspace', 'Escape'].includes(e.key)) {
+        e.preventDefault();
+        act({ type: 'press', key: e.key });
+      }
+    };
+  </script>
+</html>

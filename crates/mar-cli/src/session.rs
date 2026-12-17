@@ -9,6 +9,7 @@ use mar_js::Navigation;
 use mar_net::HttpClient;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -19,6 +20,7 @@ pub struct Session {
     tabs: BTreeMap<u64, Tab>,
     active: u64,
     generation: u64,
+    instance: String,
     profile: stream::Profile,
     suspended: Vec<(u64, String)>,
 }
@@ -27,11 +29,31 @@ struct Tab {
     url: Url,
     prefix: String,
     revision: u64,
-    rows: Vec<Value>,
+    rows: Rc<[Value]>,
     title: String,
     truncated: bool,
     status: u16,
     cursor: Option<String>,
+    action: String,
+}
+
+/// Bound variable-size element lists by their actual encoded cost. Allow
+/// a single oversized row so that a pagination cursor always advances.
+fn bounded_rows<'a>(
+    rows: impl Iterator<Item = &'a Value>,
+    limit: usize,
+    bytes: usize,
+) -> (Vec<&'a Value>, bool) {
+    let mut result = vec![];
+    let mut used = 0;
+    for row in rows {
+        used += row.to_string().len() + 1;
+        if result.len() == limit || (!result.is_empty() && used > bytes) {
+            return (result, true);
+        }
+        result.push(row);
+    }
+    (result, false)
 }
 
 fn param<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
@@ -46,6 +68,14 @@ fn eval(page: &mut LivePage, expr: &str) -> Result<Value> {
 }
 
 impl Session {
+    pub fn isolated() -> Result<Self> {
+        let mut salt = [0u8; 6];
+        getrandom::fill(&mut salt).map_err(|_| anyhow::anyhow!("entropy unavailable"))?;
+        Ok(Self {
+            instance: salt.iter().map(|b| format!("{b:02x}")).collect(),
+            ..Self::default()
+        })
+    }
     pub fn call(
         &mut self,
         client: &HttpClient,
@@ -68,9 +98,12 @@ impl Session {
         if op == "restore" {
             ensure!(!self.suspended.is_empty(), "not suspended");
             let active = self.active;
-            for (id, url) in std::mem::take(&mut self.suspended) {
+            while let Some((id, url)) = self.suspended.last().cloned() {
                 self.active = id;
-                self.navigate(client, options, Navigation::get(url), false)?;
+                let result = self.navigate(client, options, Navigation::get(url), false);
+                self.active = active;
+                result?;
+                self.suspended.pop();
             }
             self.active = active;
             return self.call(client, options, &json!({"op":"snapshot"}));
@@ -101,34 +134,39 @@ impl Session {
                 }
                 self.active = id;
             }
-            "snapshot" | "find" | "extract" | "act" | "frame" => {}
+            "find" => {
+                param(cmd, "query")?;
+            }
+            "snapshot" | "extract" | "act" | "frame" => {}
             _ => bail!("unknown operation"),
         }
         let id = self.active;
         let tab = self.tabs.get_mut(&id).context("open a page first")?;
         tab.page.begin_turn();
         if op == "extract" {
-            let text = mar_extract::read(
-                &tab.page.document().borrow(),
-                &mar_extract::MarkdownOptions {
-                    base_url: Some(tab.url.clone()),
-                    ..Default::default()
-                },
-            )
-            .content;
-            let offset = cmd["offset"].as_u64().unwrap_or(0) as usize;
-            let limit = cmd["limit"].as_u64().unwrap_or(3000).clamp(1, 16000) as usize;
-            let mut chars = text.chars().skip(offset);
-            let section: String = chars.by_ref().take(limit).collect();
-            let next = chars.next().map(|_| offset + limit);
-            return Ok(json!({"text":section,"next":next,"revision":tab.revision}));
+            return tab.extract(cmd);
         }
         if op == "frame" {
-            return tab.frame();
+            let mut frame = tab.frame()?;
+            frame["active"] = json!(id);
+            frame["tabs"]=json!(self.tabs.iter().map(|(id,t)|json!({"id":id,"title":t.title,"origin":t.url.origin().ascii_serialization()})).collect::<Vec<_>>());
+            return Ok(frame);
         }
         if op != "act" {
             return tab.snapshot(id, cmd);
         }
+        ensure!(options.javascript, "actions disabled by --no-js");
+        self.perform(client, options, cmd)
+    }
+
+    fn perform(
+        &mut self,
+        client: &HttpClient,
+        options: &RenderOptions,
+        cmd: &Value,
+    ) -> Result<Value> {
+        let id = self.active;
+        let tab = self.tabs.get_mut(&id).context("open a page first")?;
         if let Some(rev) = cmd.get("revision") {
             ensure!(rev.as_u64() == Some(tab.revision), "STALE_REVISION")
         }
@@ -139,7 +177,7 @@ impl Session {
         );
         let before = tab.rows.clone();
         let base = tab.revision;
-        let mut results = vec![];
+        let mut last = Value::Null;
         for (i, action) in actions.iter().enumerate() {
             let result = match tab.act(action) {
                 Ok(v) => v,
@@ -150,7 +188,7 @@ impl Session {
                     );
                 }
             };
-            results.push(result);
+            last = result;
             tab.flush(client, id, &mut self.profile);
             let nav = tab.page.state().borrow_mut().requested_navigation.take();
             if let Some(nav) = nav {
@@ -163,26 +201,7 @@ impl Session {
             }
             tab.refresh()?;
         }
-        let old: HashMap<_, _> = before
-            .iter()
-            .map(|r| (r["ref"].as_str().unwrap_or_default(), r))
-            .collect();
-        let current: HashMap<_, _> = tab
-            .rows
-            .iter()
-            .map(|r| (r["ref"].as_str().unwrap_or_default(), r))
-            .collect();
-        let changed: Vec<_> = tab
-            .rows
-            .iter()
-            .filter(|r| old.get(r["ref"].as_str().unwrap_or_default()).copied() != Some(*r))
-            .collect();
-        let removed: Vec<_> = old.keys().filter(|k| !current.contains_key(**k)).collect();
-        Ok(
-            json!({"ok":true,"tab":id,"base":base,"revision":tab.revision,"completed":results.len(),
-            "changed":&changed[..changed.len().min(12)],"removed":&removed[..removed.len().min(32)],
-            "resync":changed.len()>12||removed.len()>32,"truncated":tab.truncated,"last":results.last()}),
-        )
+        Ok(tab.delta(id, base, &before, actions.len(), last))
     }
 
     fn navigate(
@@ -204,11 +223,12 @@ impl Session {
             let mut tab = Tab {
                 page,
                 url: loaded.url,
-                prefix: format!("d{}-", self.generation),
+                prefix: format!("{}d{}-", self.instance, self.generation),
                 revision: 0,
-                rows: vec![],
+                rows: Rc::default(),
                 title: String::new(),
                 cursor: None,
+                action: "open".into(),
                 status: loaded.status,
                 truncated: loaded.truncated,
             };
@@ -231,6 +251,48 @@ impl Session {
 }
 
 impl Tab {
+    fn extract(&self, cmd: &Value) -> Result<Value> {
+        let text = mar_extract::read(
+            &self.page.document().borrow(),
+            &mar_extract::MarkdownOptions {
+                base_url: Some(self.url.clone()),
+                ..Default::default()
+            },
+        )
+        .content;
+        let offset = cmd["offset"].as_u64().unwrap_or(0) as usize;
+        let limit = cmd["limit"].as_u64().unwrap_or(3000).clamp(1, 16000) as usize;
+        let mut chars = text.chars().skip(offset);
+        let section: String = chars.by_ref().take(limit).collect();
+        let next = chars.next().map(|_| offset + limit);
+        Ok(json!({"text":section,"next":next,"revision":self.revision}))
+    }
+
+    fn delta(&self, id: u64, base: u64, before: &[Value], completed: usize, last: Value) -> Value {
+        let old: HashMap<_, _> = before
+            .iter()
+            .map(|r| (r["ref"].as_str().unwrap_or_default(), r))
+            .collect();
+        let current: HashMap<_, _> = self
+            .rows
+            .iter()
+            .map(|r| (r["ref"].as_str().unwrap_or_default(), r))
+            .collect();
+        let changes = self
+            .rows
+            .iter()
+            .filter(|r| old.get(r["ref"].as_str().unwrap_or_default()).copied() != Some(*r));
+        let (changed, overflow) = bounded_rows(changes, 12, 2048);
+        let removed: Vec<_> = old.keys().filter(|k| !current.contains_key(**k)).collect();
+        let reordered = before
+            .iter()
+            .map(|r| &r["ref"])
+            .ne(self.rows.iter().map(|r| &r["ref"]));
+        json!({"ok":true,"tab":id,"base":base,"revision":self.revision,"completed":completed,
+            "changed":changed,"removed":&removed[..removed.len().min(32)],
+            "resync":reordered||overflow||removed.len()>32,"truncated":self.truncated,"last":last})
+    }
+
     fn flush(&self, client: &HttpClient, id: u64, profile: &mut stream::Profile) {
         {
             let state = self.page.state().borrow();
@@ -264,11 +326,11 @@ impl Tab {
             .chars()
             .take(200)
             .collect::<String>();
-        if rows != self.rows || title != self.title || self.revision == 0 {
+        if rows.as_slice() != self.rows.as_ref() || title != self.title || self.revision == 0 {
             self.revision += 1;
         }
         self.title = title;
-        self.rows = rows;
+        self.rows = rows.into();
         Ok(())
     }
     fn snapshot(&self, id: u64, cmd: &Value) -> Result<Value> {
@@ -276,7 +338,7 @@ impl Tab {
         let limit = cmd["limit"].as_u64().unwrap_or(16).clamp(1, 100) as usize;
         let offset = cmd["offset"].as_u64().unwrap_or(0) as usize;
         let full = cmd["full"] == true || !query.is_empty();
-        let mut hits = self
+        let hits = self
             .rows
             .iter()
             .filter(|r| {
@@ -291,14 +353,15 @@ impl Tab {
                     && (query.is_empty() || r.to_string().to_lowercase().contains(&query))
             })
             .skip(offset);
-        let rows: Vec<_> = hits.by_ref().take(limit).collect();
-        let next = hits.next().map(|_| offset + limit);
+        let (rows, more) = bounded_rows(hits, limit, 4096);
+        let next = more.then_some(offset.saturating_add(rows.len()));
         Ok(
             json!({"tab":id,"url":self.url.as_str(),"status":self.status,"title":self.title,"revision":self.revision,
             "elements":rows,"next":next,"truncated":self.truncated||self.rows.len()>=10000}),
         )
     }
     fn act(&mut self, action: &Value) -> Result<Value> {
+        self.action = param(action, "type")?.chars().take(24).collect();
         if action["type"] == "wait" {
             let text = param(action, "text")?;
             let timeout =
@@ -331,7 +394,22 @@ impl Tab {
     fn frame(&mut self) -> Result<Value> {
         let nodes = eval(&mut self.page, "__marFrame()")?;
         Ok(
-            json!({"nodes":nodes,"cursor":self.cursor,"prefix":self.prefix,"revision":self.revision}),
+            json!({"nodes":nodes,"action":self.action,"cursor":self.cursor,"prefix":self.prefix,"revision":self.revision}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pagination_advances_past_oversized_rows() {
+        let rows = [json!("x".repeat(4096)), json!("more")];
+        let (first, more) = bounded_rows(rows.iter(), 16, 4096);
+        assert!(more);
+        assert_eq!(first.len(), 1);
+        let (second, more) = bounded_rows(rows.iter().skip(first.len()), 16, 4096);
+        assert!(!more);
+        assert_eq!(second, [&rows[1]]);
     }
 }

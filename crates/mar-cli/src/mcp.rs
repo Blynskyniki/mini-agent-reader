@@ -49,6 +49,9 @@ pub fn serve(
     defaults: RenderOptions,
     session_url: Option<String>,
 ) -> anyhow::Result<()> {
+    if std::env::var_os("MAR_INTERNAL_WORKER").is_some() {
+        return crate::cloud::worker::run(client_config, defaults);
+    }
     let server = Server {
         remote: session_url
             .map(crate::cloud::remote::Remote::connect)
@@ -92,12 +95,35 @@ pub fn serve(
 
 struct Server {
     remote: Option<crate::cloud::remote::Remote>,
-    session: std::cell::RefCell<crate::session::Session>,
+    session: std::cell::RefCell<Option<crate::cloud::worker::Worker>>,
     renderer: Renderer,
     defaults: RenderOptions,
 }
 
 impl Server {
+    fn browser(&self, args: &Value) -> anyhow::Result<Value> {
+        if let Some(remote) = &self.remote {
+            return remote.send(args);
+        }
+        let mut slot = self.session.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(crate::cloud::worker::Worker::spawn()?)
+        }
+        let deadline = std::time::Duration::from_millis(
+            self.defaults.limits.wall_ms.saturating_mul(2).max(5000),
+        );
+        match slot.as_mut().unwrap().execute(args.clone(), deadline) {
+            Err(e) => {
+                slot.take();
+                Err(e.context("interactive process lost; open a new tab before continuing"))
+            }
+            Ok(reply) if reply.get("error").is_some() && reply.get("ok").is_none() => {
+                anyhow::bail!("{}", reply["error"])
+            }
+            Ok(reply) => Ok(reply),
+        }
+    }
+
     fn available_tools(&self) -> Vec<Value> {
         let mut list = tools();
         if self.remote.is_some() {
@@ -190,20 +216,22 @@ impl Server {
 
         match name {
             "browser" => {
-                if arguments["op"] == "frame" {
-                    return Ok(tool_error("use cloud live view for rendering".to_owned()));
+                if !matches!(
+                    arguments["op"].as_str(),
+                    Some(
+                        "open"
+                            | "tabs"
+                            | "switch"
+                            | "close"
+                            | "snapshot"
+                            | "find"
+                            | "act"
+                            | "extract"
+                    )
+                ) {
+                    return Ok(tool_error("invalid browser operation".into()));
                 }
-                if let Some(remote) = &self.remote {
-                    return Ok(match remote.send(&arguments) {
-                        Ok(v) => text_result(v.to_string()),
-                        Err(e) => failed(&e),
-                    });
-                }
-                let result = self.session.borrow_mut().call(
-                    &self.renderer.client,
-                    &self.defaults,
-                    &arguments,
-                );
+                let result = self.browser(&arguments);
                 Ok(match result {
                     Ok(v) => text_result(v.to_string()),
                     Err(e) => failed(&e),

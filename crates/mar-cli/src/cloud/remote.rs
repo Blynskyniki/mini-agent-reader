@@ -52,7 +52,7 @@ impl Remote {
                 .limit(512 * 1024)
                 .read_to_string()?,
         )?;
-        if !status.is_success() {
+        if !status.is_success() && reply["ok"] != false {
             bail!("HTTP {status}: {}", reply["error"])
         }
         Ok(reply)

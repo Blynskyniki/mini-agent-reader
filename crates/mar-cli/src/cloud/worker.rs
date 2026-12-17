@@ -10,11 +10,18 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 
 pub fn run(config: ClientConfig, options: RenderOptions) -> Result<()> {
+    #[cfg(unix)]
+    limits()?;
     let client = HttpClient::new(config);
-    let mut session = Session::default();
+    let mut session = Session::isolated()?;
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let cmd: Value = serde_json::from_str(&line?)?;
+        if cmd["op"] == "_ready" {
+            writeln!(out, "true")?;
+            out.flush()?;
+            continue;
+        }
         let reply = match session.call(&client, &options, &cmd) {
             Ok(value) => value,
             Err(e) => json!({"error":e.to_string()}),
@@ -34,7 +41,10 @@ pub struct Worker {
 impl Worker {
     pub fn spawn() -> Result<Self> {
         let mut child = Command::new(std::env::current_exe()?)
-            .args(std::env::args_os().skip(1))
+            .args(redacted_args())
+            .env("MAR_TOKEN", "internal")
+            .env_remove("MAR_SESSION_KEY")
+            .env_remove("MAR_SESSION_URL")
             .env("MAR_INTERNAL_WORKER", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -57,7 +67,12 @@ impl Worker {
                 }
             }
         });
-        Ok(Self { child, tx, rx })
+        let mut worker = Self { child, tx, rx };
+        anyhow::ensure!(
+            worker.execute(json!({"op":"_ready"}), Duration::from_secs(10))? == true,
+            "worker startup failed"
+        );
+        Ok(worker)
     }
     pub fn execute(&mut self, cmd: Value, timeout: Duration) -> Result<Value> {
         self.tx
@@ -78,4 +93,56 @@ impl Drop for Worker {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Optional hard limits cover native allocations and work outside QuickJS.
+/// Lower only the child process's soft and hard limits. Never raise an
+/// inherited ceiling. CPU seconds accumulate for the lifetime of a lease.
+#[cfg(unix)]
+fn limits() -> Result<()> {
+    fn budget(name: &str) -> Result<Option<u64>> {
+        let Some(value) = std::env::var_os(name) else {
+            return Ok(None);
+        };
+        let n = value.to_string_lossy().parse::<u64>()?;
+        anyhow::ensure!(n > 0, "{name} must be positive");
+        Ok(Some(n))
+    }
+    let cpu = budget("MAR_WORKER_CPU_SECS")?;
+    let memory = budget("MAR_WORKER_AS_MB")?.map(|n| n.saturating_mul(1024 * 1024));
+    for (resource, limit) in [(libc::RLIMIT_CPU, cpu), (libc::RLIMIT_AS, memory)] {
+        if let Some(value) = limit {
+            let mut r = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            // SAFETY: valid rlimit buffer, resources from libc, current process only.
+            if unsafe { libc::getrlimit(resource, &mut r) } != 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            r.rlim_cur = r.rlim_cur.min(value as libc::rlim_t);
+            r.rlim_max = r.rlim_cur;
+            // SAFETY: the initialized limit can only have been reduced.
+            if unsafe { libc::setrlimit(resource, &r) } != 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn redacted_args() -> Vec<std::ffi::OsString> {
+    let mut args = std::env::args_os().skip(1);
+    let mut flags = Vec::new();
+    while let Some(flag) = args.next() {
+        if flag == "--token" {
+            args.next();
+            continue;
+        }
+        if flag.to_string_lossy().starts_with("--token=") {
+            continue;
+        }
+        flags.push(flag)
+    }
+    flags
 }

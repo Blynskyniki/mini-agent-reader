@@ -1273,6 +1273,7 @@ fn evaluate(browser: &mut Browser, command: &Command, kind: EvalKind) -> Reply {
         ));
     };
 
+    page.begin_turn();
     // A client measuring an element is the one caller that needs boxes it can
     // tell apart, and it gets them for the length of its own question. The
     // page's scripts go on seeing the zeros they see with no client attached.

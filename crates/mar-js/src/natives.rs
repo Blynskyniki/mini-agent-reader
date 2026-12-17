@@ -105,6 +105,7 @@ pub fn install<N: NetworkProvider + 'static>(
 
     let document = doc.clone();
     api.set("epoch", Func::from(move || document.epoch() as f64))?;
+    api.set("measure", Func::from(crate::layout::measure))?;
     api.set("layout", Func::from(crate::layout::layout))?;
     install_console(&api, state)?;
     install_timers(&api, state)?;

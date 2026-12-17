@@ -1,6 +1,6 @@
 pub mod remote;
 mod view;
-mod worker;
+pub(crate) mod worker;
 
 use crate::pipeline::RenderOptions;
 use anyhow::{Context, Result, ensure};
@@ -18,6 +18,7 @@ use worker::Worker;
 type Lease = Arc<Mutex<Slot>>;
 struct Slot {
     worker: Option<Worker>,
+    restarts: Arc<AtomicU64>,
     agent_key: String,
     viewer: String,
     control: String,
@@ -31,9 +32,11 @@ struct Slot {
 struct Pool {
     leases: Mutex<HashMap<String, Lease>>,
     spare: Mutex<Vec<Worker>>,
+    starting: std::sync::atomic::AtomicUsize,
     capacity: usize,
     timeout: Duration,
     calls: AtomicU64,
+    restarts: Arc<AtomicU64>,
     expired: AtomicU64,
 }
 
@@ -45,16 +48,25 @@ fn secret() -> Result<String> {
 
 impl Pool {
     fn create(&self) -> Result<Value> {
-        let mut leases = self.leases.lock().unwrap();
-        ensure!(leases.len() < self.capacity, "session capacity reached");
         let id = secret()?;
         let agent_key = secret()?;
         let viewer = secret()?;
         let control = secret()?;
-        let worker = match self.spare.lock().unwrap().pop() {
-            Some(worker) => worker,
-            None => Worker::spawn()?,
-        };
+        // Reserve capacity under the lock, but never wait for worker startup
+        // while commands to unrelated sessions need the registry.
+        {
+            let leases = self.leases.lock().unwrap();
+            ensure!(
+                leases.len() + self.starting.load(Ordering::Relaxed) < self.capacity,
+                "session capacity reached"
+            );
+            self.starting.fetch_add(1, Ordering::Relaxed);
+        }
+        let spare = self.spare.lock().unwrap().pop();
+        let worker = spare.map_or_else(Worker::spawn, Ok);
+        let mut leases = self.leases.lock().unwrap();
+        self.starting.fetch_sub(1, Ordering::Relaxed);
+        let worker = worker?;
         let response = json!({"session":id,"agent_key":agent_key,"view":format!("/view#{id}/{viewer}"),"control":format!("/view#{id}/{control}")});
         leases.insert(
             id,
@@ -64,6 +76,7 @@ impl Pool {
                 sequence: 1,
                 paused: false,
                 human: false,
+                restarts: self.restarts.clone(),
                 agent_key,
                 viewer,
                 control,
@@ -86,12 +99,15 @@ impl Pool {
         });
         self.expired
             .fetch_add((before - leases.len()) as u64, Ordering::Relaxed);
-        if leases.len() < self.capacity {
-            let mut spare = self.spare.lock().unwrap();
-            if spare.is_empty()
-                && let Ok(worker) = Worker::spawn()
-            {
-                spare.push(worker)
+        let room = leases.len() + self.starting.load(Ordering::Relaxed) < self.capacity;
+        drop(leases);
+        if room
+            && self.spare.lock().unwrap().is_empty()
+            && let Ok(worker) = Worker::spawn()
+        {
+            let leases = self.leases.lock().unwrap();
+            if leases.len() + self.starting.load(Ordering::Relaxed) < self.capacity {
+                self.spare.lock().unwrap().push(worker);
             }
         }
     }
@@ -105,8 +121,13 @@ impl Slot {
             .as_mut()
             .context("expired session")?
             .execute(cmd, self.timeout);
-        if result.is_err() {
+        if let Err(error) = result {
             self.worker.take();
+            self.frame = None;
+            self.sequence += 1;
+            self.worker = Some(Worker::spawn()?);
+            self.restarts.fetch_add(1, Ordering::Relaxed);
+            anyhow::bail!("{error}; worker replaced, state lost, inspect before retrying")
         }
         self.last = Instant::now();
         result
@@ -138,9 +159,12 @@ impl Slot {
         }
         let mut frame = self.run(json!({"op":"frame"}))?;
         frame["sequence"] = json!(self.sequence);
-        if frame.get("nodes").is_some() {
-            self.frame = Some(frame.clone())
+        if frame.get("nodes").is_none() {
+            frame["nodes"] = json!([]);
+            frame["notice"] = frame["error"].take();
+            frame.as_object_mut().unwrap().remove("error");
         }
+        self.frame = Some(frame.clone());
         Ok(frame)
     }
 }
@@ -193,7 +217,7 @@ fn route(mut req: Request, pool: &Pool, authorization: &str) {
             req,
             200,
             json!({"active":active,"warm":warm,"capacity":pool.capacity,
-            "commands":pool.calls.load(Ordering::Relaxed),"expired":pool.expired.load(Ordering::Relaxed)}),
+            "restarts":pool.restarts.load(Ordering::Relaxed),"commands":pool.calls.load(Ordering::Relaxed),"expired":pool.expired.load(Ordering::Relaxed)}),
         );
         return;
     }
@@ -281,10 +305,12 @@ pub fn serve(
     let server = Arc::new(Server::http(&bind).map_err(|e| anyhow::anyhow!("{e}"))?);
     let pool = Arc::new(Pool {
         leases: Default::default(),
+        starting: Default::default(),
         spare: Mutex::new(vec![Worker::spawn()?]),
         capacity,
         timeout: Duration::from_secs(timeout),
         calls: AtomicU64::new(0),
+        restarts: Default::default(),
         expired: AtomicU64::new(0),
     });
     eprintln!(
