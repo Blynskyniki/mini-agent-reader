@@ -224,6 +224,30 @@ impl HttpClient {
         done.load(Ordering::Relaxed)
     }
 
+    /// Reuse transport, cookies and robots rules, but never share speculative
+    /// responses between documents with different referrers or cookie state.
+    pub fn for_page(&self) -> Self {
+        Self {
+            prefetched: Default::default(),
+            ..self.clone()
+        }
+    }
+
+    /// Once the fetch budget is spent, only consume completed prefetches.
+    pub fn script_before(
+        &self,
+        url: &url::Url,
+        referer: &url::Url,
+        deadline: std::time::Instant,
+    ) -> Option<Fetched> {
+        if std::time::Instant::now() < deadline {
+            return self.get_script(url.as_str(), referer).ok();
+        }
+        let fetched = self.take_prefetched(url.as_str())?;
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        Some(fetched)
+    }
+
     /// Take a prefetched response, if one is waiting for this URL.
     fn take_prefetched(&self, url: &str) -> Option<Fetched> {
         self.prefetched.lock().ok()?.remove(url)

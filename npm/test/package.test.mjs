@@ -39,3 +39,34 @@ test('HTTP reader handles concurrent reads and evaluates a page after them', asy
   assert.deepEqual(pages.map(page => page.title), ['Setup', 'Setup', 'Setup']);
   assert.equal(await reader.evaluate(url, 'document.title'), 'Setup');
 });
+
+test('a late script does not discard ready scripts or leak preloads to the next page', async (t) => {
+  let revision = 0;
+  const site = createServer((req, res) => {
+    if (req.url === '/ready.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' });
+      res.end("document.title = 'Ready'");
+    } else if (req.url === '/slow.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' });
+      setTimeout(() => res.end('void 0'), 700);
+    } else if (req.url === '/revision.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' });
+      res.end(`document.title = 'Revision ${++revision}'`);
+    } else {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(req.url === '/next'
+        ? '<title>Next</title><script src="/revision.js"></script>'
+        : '<title>Loading</title><link rel="modulepreload" href="/revision.js">' +
+          '<script src="/slow.js"></script><script src="/ready.js"></script>');
+    }
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  t.after(() => site.close());
+  const url = `http://127.0.0.1:${site.address().port}/`;
+  const reader = await createReader({ allowPrivate: true });
+  t.after(() => reader.close());
+  assert.equal((await reader.read(url, { timeoutMs: 1000 })).title, 'Ready');
+  assert.equal(revision, 1);
+  assert.equal((await reader.read(url + 'next')).title, 'Revision 2');
+});

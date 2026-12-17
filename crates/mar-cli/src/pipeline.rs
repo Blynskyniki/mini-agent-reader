@@ -273,27 +273,14 @@ impl Renderer {
         // whole timeout downloading and is killed before a line of it runs,
         // and the caller gets nothing instead of a partial render.
         let budget = Duration::from_millis(options.limits.wall_ms);
-        let fetch_deadline = started + budget.mul_f32(SCRIPT_FETCH_SHARE);
+        let client = self.client.for_page();
         if options.external_scripts {
-            // Everything the page has already told us it will want, fetched at
-            // once. The scripts are needed in document order and the modules
-            // one at a time from inside the engine, but neither of those is a
-            // reason to *ask* for them one at a time.
-            let wanted = self.subresources_to_prefetch(&document, &base);
-            if !wanted.is_empty() {
-                self.client.prefetch(
-                    &wanted,
-                    ResourceKind::Script,
-                    &base,
-                    PREFETCH_CONCURRENCY,
-                    fetch_deadline,
-                );
-            }
-            report.scripts_inlined = self.inline_external_scripts(
+            report.scripts_inlined = Self::inline_external_scripts(
+                &client,
                 &mut document,
                 &base,
                 options.max_external_scripts,
-                fetch_deadline,
+                started + budget.mul_f32(SCRIPT_FETCH_SHARE),
             );
         }
 
@@ -306,7 +293,7 @@ impl Renderer {
                 .max(MIN_SCRIPT_MS),
             ..options.limits.clone()
         };
-        let net = PageNetwork::new(self.client.clone(), &base);
+        let net = PageNetwork::new(client, &base);
         let mut page = Page::with_document(document, base.clone(), limits, net)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         // A script that reads `document.cookie` expects to find what the server
@@ -445,8 +432,10 @@ impl Renderer {
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
 
             let mut document = mar_dom::parse_html(&fetched.body).document;
+            let client = self.client.for_page();
             if options.javascript && options.external_scripts {
-                self.inline_external_scripts(
+                Self::inline_external_scripts(
+                    &client,
                     &mut document,
                     &base,
                     options.max_external_scripts,
@@ -455,7 +444,7 @@ impl Renderer {
                 );
             }
 
-            let net = PageNetwork::new(self.client.clone(), &base);
+            let net = PageNetwork::new(client, &base);
             let limits = Limits {
                 wall_ms: options
                     .limits
@@ -499,13 +488,21 @@ impl Renderer {
     /// the decision to load a page's own code is made and bounded. Returns how
     /// many scripts were inlined.
     fn inline_external_scripts(
-        &self,
+        client: &HttpClient,
         doc: &mut Document,
         base: &Url,
         max: usize,
         deadline: Instant,
     ) -> usize {
-        let targets: Vec<(NodeId, String, bool)> = doc
+        let wanted = Self::subresources_to_prefetch(doc, base);
+        client.prefetch(
+            &wanted,
+            ResourceKind::Script,
+            base,
+            PREFETCH_CONCURRENCY,
+            deadline,
+        );
+        let targets: Vec<(NodeId, String)> = doc
             .descendants(doc.root())
             .filter_map(|id| {
                 let el = doc.element(id)?;
@@ -513,21 +510,13 @@ impl Renderer {
                     return None;
                 }
                 let src = el.attr(&LocalName::from("src"))?;
-                let module = el
-                    .attr(&LocalName::from("type"))
-                    .is_some_and(|t| t.eq_ignore_ascii_case("module"));
-                Some((id, src.to_owned(), module))
+                Some((id, src.to_owned()))
             })
             .take(max)
             .collect();
 
         let mut inlined = 0;
-        for (id, src, _module) in targets {
-            // Out of time: the scripts already in hand still run, which is
-            // most of the page's own code because the page lists it first.
-            if Instant::now() >= deadline {
-                break;
-            }
+        for (id, src) in targets {
             let Ok(absolute) = base.join(&src) else {
                 continue;
             };
@@ -547,7 +536,7 @@ impl Renderer {
             while let Some(child) = doc.node(id).first_child {
                 doc.detach(child);
             }
-            let Ok(fetched) = self.client_execute(&absolute, base) else {
+            let Some(fetched) = client.script_before(&absolute, base, deadline) else {
                 continue;
             };
             if !fetched.ok() || fetched.body.trim().is_empty() {
@@ -564,17 +553,13 @@ impl Renderer {
         inlined
     }
 
-    fn client_execute(&self, url: &Url, referer: &Url) -> anyhow::Result<mar_net::Fetched> {
-        Ok(self.client.get_script(url.as_str(), referer)?)
-    }
-
     /// Every subresource URL the document names before a line of it has run.
     ///
     /// `<script src>` is the page's own code. `modulepreload` is a bundler
     /// telling us the whole module graph in advance — Vite and Next both emit
     /// one per chunk — which is exactly the list the engine would otherwise
     /// discover one blocking import at a time.
-    fn subresources_to_prefetch(&self, doc: &Document, base: &Url) -> Vec<String> {
+    fn subresources_to_prefetch(doc: &Document, base: &Url) -> Vec<String> {
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for id in doc.descendants(doc.root()) {
