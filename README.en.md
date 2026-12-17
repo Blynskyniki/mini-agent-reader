@@ -6,15 +6,16 @@
 
 *[Читать по-русски](README.md)*
 
-A headless browser that runs JavaScript but never draws anything, plus a reader
-that turns the settled page into Markdown.
+MAR turns pages into Markdown and lets agents operate live tabs with Rust,
+HTML5ever and QuickJS. `mar stream` sends provisional text as HTML arrives.
+The MCP `browser` tool retains state and returns changes after actions.
+`mar cloud` provides supervised sessions with an approximate live view and
+manual takeover.
 
-It exists because agents pay Chromium's full cost — layout, style cascade,
-compositing, GPU process — to obtain text. None of that machinery affects the
-text. Removing it leaves a 5.3 MB browser that renders a client-side page in
-8 ms and 6 MB of memory. The same page through `chrome-headless-shell` on the
-same machine: 118 ms and 66 MB. Every figure is measured; the harness is in
-`bench/`.
+[Setup and examples](CLOUD.md) · [Session measurements](bench/2026-12-18.md)
+
+The reader benchmarks below predate the interactive build. Binary size and
+session costs are measured separately.
 
 ```
 $ mar read https://example.com/spa-page
@@ -143,9 +144,8 @@ reproduces the table.
 
 Three sources, in order of contribution.
 
-**No renderer.** No layout, no style cascade, no paint, no compositor, no GPU
-process. That is most of Chromium's memory and time, and none of it affects the
-text.
+**On-demand rendering.** The reader skips rasterization and compositing.
+Markdown extraction uses the document directly.
 
 **A virtual clock.** A page spreading its work over three seconds of timers
 settles in microseconds, because time only advances when nothing else is
@@ -207,31 +207,10 @@ Six crates, each usable on its own.
 
 ## Design
 
-**No renderer.** There is no layout and no paint. Nothing is positioned, nothing
-wraps, nothing is composited. This is the whole saving, and it is why
-screenshots are out of scope.
-
-But a page that measures itself and finds zero concludes it has no room and
-renders its collapsed branch, which on real sites is the difference between an
-article and an empty shell. So an element reports a box derived from what the
-CSS actually says: an explicit width in a stylesheet or an inline style, a
-`width` attribute on a picture, otherwise an estimate from the content. The
-cascade behind that is real — rules are matched with the same selector engine
-the DOM uses — which is more than the inline-attribute shortcut this class of
-engine usually takes. The numbers are plausible, not true: nothing here knows
-where anything sits.
-
-`IntersectionObserver` brings every observed target into view, once, rather
-than never firing, for the same reason: a script that waits for the callback
-before rendering cannot survive silence, and a reader wants what a person who
-scrolled would see — the lazy section, the image behind its placeholder. An
-observer that re-observes a sentinel to load the next page forever is cut off
-after a fixed number of sightings. Once the page has settled it is also
-scrolled to its end, step by step, with `scroll` events, and settled again, so
-a feed that loads on scroll gets its say. A CDP client that clicks is a separate matter
-again — it needs boxes that differ per element so a coordinate maps back to what
-it hit, so while a client is measuring it gets tiles from an imaginary grid
-instead of the page's own numbers. Two rulers, for two different questions.
+**Geometry.** Interactive tabs use Taffy for block, flex and grid geometry.
+DOM mutations invalidate cached boxes. The reader retains approximate bounds
+and CDP retains its coordinate registry for synthetic input. Visual output
+is available through `mar cloud`.
 
 **Thin native surface, thick JavaScript prelude.** Rust binds only what needs
 the document, the page state or the network: about thirty functions. `Event`,
@@ -410,10 +389,9 @@ output should account for every URL.
 mar mcp
 ```
 
-Speaks MCP over stdin and stdout, so an agent can read pages without going
-through a shell. Five tools: `read`, `fetch_html`, `evaluate`, `links` and
-`metadata`. There is no screenshot tool and no PDF tool, and each description
-says so, which stops a model reaching for one.
+The `browser` tool retains tabs and acts on element references. In local
+mode, `read`, `fetch_html`, `evaluate`, `links` and `metadata` are also available
+for independent URL requests. [Session protocol and remote MCP](CLOUD.md).
 
 ```json
 {
@@ -595,12 +573,12 @@ read, not which stylesheet a page it was already allowed to read pulls in.
 
 Known and deliberate:
 
-- **No screenshots or PDFs.** They need the renderer this project removes.
+- **Pixel fidelity and PDFs.** Cloud screenshots are schematic PNGs.
 - **TLS fingerprint only with `browser-tls`.** The default build's handshake
   is rustls, and a site that decides from the handshake alone can tell. The
   feature costs a BoringSSL build; `--proxy` is the other way around it.
 - **No WebSocket, WebGL or media.** They construct without throwing and do
-  nothing. A canvas hands out a 2D context that measures and draws nothing,
+  nothing. A canvas hands out a 2D context with text measurement and no pixel output,
   which is enough for the libraries that open one at import time.
 - **Workers share the thread.** A `Worker` runs its script in the page's
   interpreter, inside a scope that hides `window` and `document` and supplies
@@ -618,12 +596,8 @@ Known and deliberate:
   components still reads as its light DOM; a page that runs the ShadyDOM
   polyfill composes into the light DOM and reads. YouTube does exactly that,
   and its application shell now renders; its feed still does not.
-- **No layout.** Nothing is positioned or wrapped. What an element reports for
-  `getBoundingClientRect` and `offsetWidth` is derived from the cascade — an
-  explicit `width` in a stylesheet or an inline style, a `width` attribute on a
-  picture, otherwise an estimate from the content — because a page that
-  measures zero concludes it has no room and renders its collapsed branch. The
-  numbers are plausible, not true: nothing here knows where anything sits.
+- **CSS coverage.** Interactive layout implements a [subset of CSS](CLOUD.md).
+
 - **No locale database.** `Intl` is a shim with English and Russian tables and
   a neutral fallback for every other language, because QuickJS is built without
   ICU. Dates and prices come out plausible rather than exact. It is a shim and
@@ -644,7 +618,7 @@ Known and deliberate:
 cargo test
 ```
 
-140 tests cover DOM structure and serialization round-trips, CSS
+144 tests cover DOM structure and serialization round-trips, CSS
 selector semantics, charset sniffing in the spec's precedence order (including a
 regression for double-decoded koi8-r), SSRF policy, which hosts count as the
 same site, `robots.txt` grouping and longest-match precedence, the cookie jar
