@@ -396,24 +396,42 @@
 
   // -- element extras ------------------------------------------------------
 
-  // classList over the class attribute. Reads are live; writes go straight back.
+  // Some libraries read token lists by index instead of using the iterator.
+  const tokenAccess = {
+    get(list, key, receiver) {
+      if (typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key)) return list._tokens[key];
+      return Reflect.get(list, key, receiver);
+    },
+  };
+  const linkRelations = new Set(['stylesheet', 'preload', 'modulepreload', 'icon', 'alternate']);
+  const navigationRelations = new Set(['noopener', 'noreferrer', 'opener']);
   class DOMTokenList {
-    constructor(el) {
+    constructor(el, attribute = 'class') {
       Object.defineProperty(this, '_el', { value: el });
+      Object.defineProperty(this, '_attribute', { value: attribute });
+      return new Proxy(this, tokenAccess);
     }
     // Read the attribute, not `className`: on an SVG element `className` is
     // an SVGAnimatedString, and the token list is over the attribute anyway.
     get _tokens() {
-      return (this._el.getAttribute('class') || '').split(/\s+/).filter(Boolean);
+      return (this._el.getAttribute(this._attribute) || '').split(/\s+/).filter(Boolean);
     }
     _write(tokens) {
-      this._el.setAttribute('class', tokens.join(' '));
+      this._el.setAttribute(this._attribute, tokens.join(' '));
     }
     get length() {
       return this._tokens.length;
     }
     get value() {
-      return this._el.getAttribute('class') || '';
+      return this._el.getAttribute(this._attribute) || '';
+    }
+    set value(text) {
+      this._el.setAttribute(this._attribute, String(text));
+    }
+    supports(token) {
+      if (this._attribute !== 'rel') throw new TypeError('No supported tokens for this attribute');
+      const relations = this._el.localName === 'link' ? linkRelations : navigationRelations;
+      return relations.has(String(token).toLowerCase());
     }
     item(i) {
       return this._tokens[i] ?? null;
@@ -461,6 +479,15 @@
     get() {
       return new DOMTokenList(this);
     },
+  });
+
+  const relLists = new WeakMap();
+  define(NodeProto, 'relList', {
+    get() {
+      if (!relLists.has(this)) relLists.set(this, new DOMTokenList(this, 'rel'));
+      return relLists.get(this);
+    },
+    set(value) { this.relList.value = value; },
   });
 
   // style over the style attribute. There is no cascade and no layout, so this
@@ -1639,6 +1666,7 @@
     set: (v) => native.cookie_set(String(v)),
   });
   define(document, 'activeElement', { get: () => activeElement || native.body() });
+  define(document, 'domain', { get: () => location.hostname, set() {} });
   define(document, 'referrer', { get: () => native.referrer() });
   define(document, 'characterSet', { get: () => 'UTF-8' });
   define(document, 'compatMode', { get: () => 'CSS1Compat' });
@@ -2311,10 +2339,9 @@
     revoke(url) { objectUrls.delete(String(url)); },
     get(url) { return objectUrls.get(String(url)); },
   };
-  const workerSource = (url) => {
+  const workerSource = (url, blob = objectUrls.get(String(url))) => {
     const text = String(url);
     if (text.startsWith('blob:')) {
-      const blob = objectUrls.get(text);
       if (!blob) throw new Error(`blob URL not found: ${text}`);
       return typeof blob._t === 'string' ? blob._t : String(blob);
     }
@@ -2434,12 +2461,14 @@
       define(this, '_outside', { value: outside });
       define(this, '_send', { value: toWorker });
       define(this, '_stop', { value: () => { alive = false; } });
+      // A caller can revoke the URL immediately after construction.
+      const blob = objectUrls.get(scriptUrl);
       // The script runs on the next turn, as a real worker starts after the
       // constructor returns; messages posted before then are kept in order.
       setTimeout(() => {
         if (!alive) return;
         try {
-          const source = workerSource(url);
+          const source = workerSource(scriptUrl, blob);
           if (String(options.type).toLowerCase() === 'module') {
             // No scope trick for a module; it sees the page's globals plus
             // a `self` that is the scope, which is what most of them touch.
@@ -4805,7 +4834,7 @@
     get() { const root = shadowRoots.get(keyOf(this)); return root && root.mode === 'open' ? root : null; },
   });
   define(NodeProto, 'assignedSlot', { get: () => null });
-  define(NodeProto, 'part', { get() { return new DOMTokenList(this); } });
+  define(NodeProto, 'part', { get() { return new DOMTokenList(this, 'part'); } });
   define(NodeProto, 'elementTiming', { get: () => '' });
   method(NodeProto, 'getAnimations', () => []);
   method(NodeProto, 'attributeStyleMap', () => ({}));
@@ -5596,6 +5625,7 @@
     settle('loading', HTMLImageElement, HTMLIFrameElement);
     settle('href', HTMLAnchorElement, HTMLLinkElement, HTMLAreaElement, HTMLBaseElement);
     settle('target', HTMLAnchorElement, HTMLAreaElement, HTMLBaseElement, HTMLFormElement);
+    settle('relList', HTMLAnchorElement, HTMLAreaElement, HTMLLinkElement, HTMLFormElement);
     settle('download rel hreflang', HTMLAnchorElement, HTMLAreaElement, HTMLLinkElement);
     settle('protocol host hostname port pathname search hash origin username password', HTMLAnchorElement, HTMLAreaElement);
     settle('coords shape', HTMLAreaElement);

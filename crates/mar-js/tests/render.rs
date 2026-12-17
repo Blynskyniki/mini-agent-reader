@@ -1024,7 +1024,9 @@ fn a_worker_runs_on_this_thread_and_answers() {
         r#"<body><div id="out"></div><script>
           const facts = [];
           const blob = new Blob(['self.onmessage = (e) => { let h = 0; for (let i = 0; i < e.data; i++) h = (h * 31 + i) >>> 0; postMessage(h); }']);
-          const w = new Worker(URL.createObjectURL(blob));
+          const workerUrl = URL.createObjectURL(blob);
+          const w = new Worker(workerUrl);
+          URL.revokeObjectURL(workerUrl);
           w.onmessage = (e) => { facts.push('blob:' + e.data); done(); };
           w.postMessage(100);
           const w2 = new Worker('/worker.js');
@@ -1336,4 +1338,25 @@ fn an_awaited_observer_callback_leaves_nothing_behind_either() {
     assert!(state.borrow_mut().timers.has_pending());
     drop(page);
     assert!(!state.borrow_mut().timers.has_pending());
+}
+
+#[test]
+fn link_feature_detection_and_indexed_tokens_work_during_hydration() {
+    let out = render(
+        r#"<body class="theme-one extra"><script>
+          const link = document.createElement('link');
+          const rel = link.relList;
+          link.setAttribute('rel', 'stylesheet');
+          rel.add('preload');
+          document.body.part.add('label');
+          document.body.textContent = [
+            document.domain, rel === link.relList, rel.supports('modulepreload'),
+            rel.supports('unknown'), rel[0], rel[1], link.getAttribute('rel'),
+            document.body.classList[0], document.body.getAttribute('part'),
+            'relList' in document.body
+          ].join('|');
+        </script></body>"#,
+    );
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert!(out.html.contains("example.com|true|true|false|stylesheet|preload|stylesheet preload|theme-one|label|false"), "{}", out.html);
 }
