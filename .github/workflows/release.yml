@@ -82,7 +82,7 @@ jobs:
           bin=mar
           if [[ "$RUNNER_OS" == Windows ]]; then bin=mar.exe; fi
           mkdir dist check
-          cp "target/$TARGET/release/$bin" README.md README.en.md CLOUD.md LICENSE dist/
+          cp "target/$TARGET/release/$bin" README.md README.en.md REFERENCE.md REFERENCE.en.md CLOUD.md LICENSE dist/
           tar -czf "mar-$TARGET.tar.gz" -C dist .
           tar -xzf "mar-$TARGET.tar.gz" -C check
           test "$(./check/"$bin" --version | tr -d '\r')" = "mar $VERSION"
