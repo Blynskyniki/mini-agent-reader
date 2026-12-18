@@ -11,7 +11,9 @@ controls by name, acts on references and receives changes. A person can
 watch the tab in Live View, take control and return it to the agent.
 For one-off reading use `mar read` or `mar stream`.
 
-[Cloud setup (Russian)](CLOUD.md) · [Sample MCP replies](examples/ladcraft-mcp.json) · [Measurements](bench/2026-12-18.md)
+[Cloud setup (Russian)](CLOUD.md) · [Sample MCP replies](examples/ladcraft-mcp.json) · [Measurements](bench/2026-12-18-agent.md)
+
+[Download MAR for Linux, macOS and Windows](#install)
 
 ## Two views of one tab
 
@@ -435,16 +437,23 @@ out, which a budget checked only between callbacks can never do.
 
 ## Install
 
-Prebuilt binaries for Linux (x86_64, aarch64), macOS (Intel, Apple Silicon) and
-Windows are attached to every
-[release](https://github.com/Blynskyniki/mini-agent-reader/releases/latest).
-Download the archive for your platform, unpack it, and run `mar`.
+Each push to `main` starts a build. GitHub Actions publishes a
+[new release](https://github.com/Blynskyniki/mini-agent-reader/releases/latest) once all six archives pass their checks.
+On macOS choose ARM64 for Apple Silicon or x64 for Intel.
 
-From npm:
+| System | x64 | ARM64 |
+|---|---|---|
+| Linux (glibc) | [x64](https://github.com/Blynskyniki/mini-agent-reader/releases/latest/download/mar-x86_64-unknown-linux-gnu.tar.gz) | [ARM64](https://github.com/Blynskyniki/mini-agent-reader/releases/latest/download/mar-aarch64-unknown-linux-gnu.tar.gz) |
+| macOS | [x64](https://github.com/Blynskyniki/mini-agent-reader/releases/latest/download/mar-x86_64-apple-darwin.tar.gz) | [ARM64](https://github.com/Blynskyniki/mini-agent-reader/releases/latest/download/mar-aarch64-apple-darwin.tar.gz) |
+| Windows | [x64](https://github.com/Blynskyniki/mini-agent-reader/releases/latest/download/mar-x86_64-pc-windows-msvc.tar.gz) | [ARM64](https://github.com/Blynskyniki/mini-agent-reader/releases/latest/download/mar-aarch64-pc-windows-msvc.tar.gz) |
 
-```bash
-npm install mini-agent-reader
-```
+Compare your archive to [SHA256SUMS](https://github.com/Blynskyniki/mini-agent-reader/releases/latest/download/SHA256SUMS) using
+`sha256sum` on Linux, `shasum -a 256` on macOS or `Get-FileHash` in PowerShell.
+Extract it and run `./mar --version` or `.\mar.exe --version`.
+Windows ARM64 uses rustls. The other builds enable `browser-tls`.
+
+For Node.js set `MAR_BINARY` to the extracted executable. Without this override
+the npm installer downloads the matching version and verifies its SHA-256.
 
 From source:
 

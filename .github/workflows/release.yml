@@ -2,177 +2,146 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Tag to build, e.g. v0.1.0'
-        required: true
 
 permissions:
-  contents: write
+  contents: read
 
-env:
-  CARGO_TERM_COLOR: always
+concurrency:
+  group: mar-release
+  queue: max
 
 jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.next.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(node .github/scripts/release-version.mjs)
+          if git rev-parse -q --verify "refs/tags/v$number" >/dev/null &&
+             [[ "$(gh release view "v$number" --json isDraft -q .isDraft)" == false ]]; then
+            echo "Already published v$number"
+            exit 0
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
+    if: needs.version.outputs.number != ''
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-            features: mar-cli/browser-tls
+            os: ubuntu-22.04
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-            # Cross-compiling needs the matching linker and C toolchain, since
-            # QuickJS is C. BoringSSL is not cross-compiled here, so this
-            # artifact speaks rustls' handshake.
-            cross: true
-            features: ""
+            os: ubuntu-22.04-arm
           - target: x86_64-apple-darwin
-            os: macos-latest
-            features: mar-cli/browser-tls
+            os: macos-15-intel
           - target: aarch64-apple-darwin
-            os: macos-latest
-            features: mar-cli/browser-tls
+            os: macos-15
           - target: x86_64-pc-windows-msvc
-            os: windows-latest
-            features: mar-cli/browser-tls
-
+            os: windows-2025
+          - target: aarch64-pc-windows-msvc
+            os: windows-11-arm
+            rustls: true
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-
-      - name: Install the cross toolchain
-        if: matrix.cross
+      - name: Install NASM for BoringSSL
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
-          echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
-
-      # BoringSSL's assembly is assembled by NASM on Windows; the other
-      # runners have cmake and a C++ compiler already.
-      - name: Install NASM
-        if: runner.os == 'Windows'
-        run: choco install nasm -y --no-progress
-
-      - name: Build
-        shell: bash
-        run: cargo build --release --target ${{ matrix.target }} --bin mar ${{ matrix.features && format('--features {0}', matrix.features) || '' }}
-
-      - name: Package (unix)
-        if: runner.os != 'Windows'
+          choco install nasm -y --no-progress
+          "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - name: Build and package
         shell: bash
         run: |
-          mkdir -p dist
-          cp target/${{ matrix.target }}/release/mar dist/
-          cp README.md README.en.md LICENSE dist/ 2>/dev/null || true
-          tar -czf mar-${{ matrix.target }}.tar.gz -C dist .
-          shasum -a 256 mar-${{ matrix.target }}.tar.gz > mar-${{ matrix.target }}.tar.gz.sha256
-
-      - name: Package (windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          mkdir -p dist
-          cp target/${{ matrix.target }}/release/mar.exe dist/
-          cp README.md README.en.md LICENSE dist/ 2>/dev/null || true
-          # tar ships with Windows and produces the archive the npm installer
-          # expects, so one format covers every platform.
-          tar -czf mar-${{ matrix.target }}.tar.gz -C dist .
-          certutil -hashfile mar-${{ matrix.target }}.tar.gz SHA256 | sed -n 2p > mar-${{ matrix.target }}.tar.gz.sha256
-
-      - name: Check the binary runs
-        if: "!matrix.cross"
-        shell: bash
-        run: |
-          BIN=target/${{ matrix.target }}/release/mar
-          [ "${{ runner.os }}" = "Windows" ] && BIN="$BIN.exe"
-          "$BIN" --version
-          "$BIN" certs
-
+          node .github/scripts/release-version.mjs "$VERSION"
+          cargo build --locked --release --target "$TARGET" --bin mar ${{ matrix.rustls && ' --no-default-features' || '--features mar-cli/browser-tls' }}
+          bin=mar
+          if [[ "$RUNNER_OS" == Windows ]]; then bin=mar.exe; fi
+          mkdir dist check
+          cp "target/$TARGET/release/$bin" README.md README.en.md CLOUD.md LICENSE dist/
+          tar -czf "mar-$TARGET.tar.gz" -C dist .
+          tar -xzf "mar-$TARGET.tar.gz" -C check
+          test "$(./check/"$bin" --version | tr -d '\r')" = "mar $VERSION"
+          ./check/"$bin" certs
+          ./check/"$bin" cloud --help
       - uses: actions/upload-artifact@v4
         with:
           name: mar-${{ matrix.target }}
-          path: |
-            mar-${{ matrix.target }}.tar.gz
-            mar-${{ matrix.target }}.tar.gz.sha256
+          path: mar-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
 
   release:
-    name: Publish the release
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
-
-      - name: Collect the checksums
+      - name: Verify complete set and generate checksums
+        working-directory: artifacts
         run: |
-          cd artifacts
-          cat *.sha256 > SHA256SUMS
-          ls -la
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          name: ${{ github.event.inputs.tag || github.ref_name }}
-          generate_release_notes: true
-          files: |
-            artifacts/*.tar.gz
-            artifacts/SHA256SUMS
-          body: |
-            Prebuilt `mar` binaries for Linux, macOS and Windows.
-
-            Download the archive for your platform, unpack it, and run `mar`.
-            Checksums are in `SHA256SUMS`.
-
-            ```bash
-            npm install mini-agent-reader
-            ```
-
-  npm:
-    name: Publish to npm
-    needs: release
-    runs-on: ubuntu-latest
-    # Only for a real tag: a manual run should not publish a package version
-    # that has no release behind it.
-    if: startsWith(github.ref, 'refs/tags/v')
-    steps:
-      - uses: actions/checkout@v4
+          node -p 'Object.values(require("../npm/scripts/targets.json")).map(t => "mar-" + t + ".tar.gz").sort().join("\n")' > expected
+          printf '%s\n' mar-*.tar.gz | LC_ALL=C sort | diff -u expected -
+          sha256sum mar-*.tar.gz > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$tag" --generate-notes \
+              --notes "MAR for Linux, macOS and Windows (x64 and ARM64). Verify downloads with SHA256SUMS. Windows ARM64 uses rustls."
+          fi
+          gh release view "$tag" --json isDraft,targetCommitish |
+            jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha'
+          gh release upload "$tag" artifacts/*.tar.gz artifacts/SHA256SUMS --clobber
+          gh release edit "$tag" --draft=false --latest
+      - name: Prepare npm package
+        run: |
+          node .github/scripts/release-version.mjs "$VERSION"
+          cp README.md npm/
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           registry-url: https://registry.npmjs.org
-
-      - name: Match the package version to the tag
+      - name: Publish npm package when configured
         working-directory: npm
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            pkg.version = '$VERSION';
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
-          cp ../README.md .
-
-      - name: Publish
-        working-directory: npm
-        run: npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [[ -n "$NODE_AUTH_TOKEN" ]]; then
+            npm publish --access public
+          else
+            echo "NPM_TOKEN is not configured. GitHub binaries are available." >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,8 +1,13 @@
 # Release notes
 
-## 0.2.0 (unreleased)
+## 0.2.0
 
 Changes since v0.1.0
+
+- Share a tab between an agent and a person with mar cloud, Live View,
+  HTTP MCP, compact updates, viewport filtering and read-only navigation.
+- Build and verify six native release archives for Linux, macOS and
+  Windows on x64 and ARM64. Check SHA-256 before npm extraction.
 
 - Serve the reader over MCP with `mar mcp`, process URL lists with
   `mar scrape`, or use the Node.js wrapper. The npm installer now starts

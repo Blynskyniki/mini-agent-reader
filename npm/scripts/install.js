@@ -4,7 +4,8 @@
 // The alternative, publishing one npm package per platform as optional
 // dependencies, means seven packages to keep in step with every release. A
 // download keeps the source of truth in one place: the GitHub release.
-import { createWriteStream, existsSync, mkdirSync, chmodSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream, unlinkSync, existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -15,13 +16,7 @@ const { version, repository } = require('../package.json');
 const here = dirname(fileURLToPath(import.meta.url));
 const binDir = join(here, '..', 'bin');
 
-const TARGETS = {
-  'darwin-arm64': 'aarch64-apple-darwin',
-  'darwin-x64': 'x86_64-apple-darwin',
-  'linux-arm64': 'aarch64-unknown-linux-gnu',
-  'linux-x64': 'x86_64-unknown-linux-gnu',
-  'win32-x64': 'x86_64-pc-windows-msvc',
-};
+const TARGETS = require('./targets.json');
 
 async function main() {
   if (process.env.MAR_BINARY) return;
@@ -60,7 +55,17 @@ async function main() {
     );
     return;
   }
+  const sums = await fetch(`${repo}/releases/download/v${version}/SHA256SUMS`);
+  if (!sums.ok) throw Error(`cannot fetch SHA256SUMS (${sums.status})`);
+  const line = (await sums.text()).split(/\r?\n/).find(row => row.endsWith(`  ${asset}`));
+  if (!line) throw Error(`missing checksum for ${asset}`);
   await pipeline(response.body, createWriteStream(archive));
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(archive)) hash.update(chunk);
+  if (line !== `${hash.digest('hex')}  ${asset}`) {
+    unlinkSync(archive);
+    throw Error(`checksum mismatch for ${asset}`);
+  }
 
   // tar is present on every platform Node 18 supports, Windows included.
   const { execFileSync } = await import('node:child_process');
